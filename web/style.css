@@ -45,9 +45,21 @@ main { width: min(100%, 1100px); min-width: 0; margin: 0 auto; padding: 2.4rem c
 }
 .rail nav a span { width: 1rem; font-size: 1.1rem; color: #a7e7bf; text-align: center; }
 .rail nav a:hover, .rail nav a:focus-visible { background: #244238; color: #fff; }
+.rail nav .rail-page-link {
+  justify-content: space-between; margin-top: .65rem; padding: .64rem .72rem;
+  background: #b7f4cb; color: #183728; border: 1px solid #b7f4cb; font-weight: 750;
+}
+.rail nav .rail-page-link span { color: inherit; }
+.rail nav .rail-page-link:hover, .rail nav .rail-page-link:focus-visible {
+  background: #d7ffe4; color: #183728;
+}
+.rail nav a[aria-current="page"] { background: #244238; color: #fff; }
 .rail-footer { margin-top: auto; padding: .6rem .45rem; border-top: 1px solid #3b574e; }
 .rail-footer .theme-control { display: grid; color: var(--rail-muted); }
-.rail-footer select { min-width: 0; width: 100%; }
+.rail-footer select {
+  min-width: 0; width: 100%; color-scheme: dark;
+  color: #f1fff8; background: #19332c; border-color: #3b574e;
+}
 .service-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem .7rem; }
 .service-heading a { font-size: .85rem; }
 
@@ -141,6 +153,7 @@ details summary { cursor: pointer; font-weight: 600; color: var(--green); }
   .rail { position: static; height: auto; gap: .5rem; padding: .8rem 1rem; }
   .rail nav { display: flex; flex-wrap: wrap; gap: .1rem; }
   .rail nav a { padding: .35rem .45rem; }
+  .rail nav .rail-page-link { margin: 0 0 0 .35rem; padding: .35rem .6rem; }
   .dashboard main { padding-bottom: 6rem; }
   main { padding-top: 1.3rem; }
   .session-panel { grid-template-columns: 1fr; }

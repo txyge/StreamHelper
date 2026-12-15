@@ -21,10 +21,12 @@ STATIC = {
     "/": ("index.html", "text/html"),
     "/app.js": ("app.js", "text/javascript"),
     "/help": ("help.html", "text/html"),
+    "/obs-chat": ("obs-chat.html", "text/html"),
     "/summary.js": ("summary.js", "text/javascript"),
     "/mixer.svg": ("mixer.svg", "image/svg+xml"),
     "/favicon.ico": ("favicon.ico", "image/x-icon"),
     "/style.css": ("style.css", "text/css"),
+    "/theme.js": ("theme.js", "text/javascript"),
 }
 ACTIONS = {
     "finish": streams.finish, "marks": streams.mark,

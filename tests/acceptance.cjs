@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const {pathToFileURL} = require("node:url");
 
 (async () => {
   const directory = fs.mkdtempSync(path.join(process.env.STREAMHELPER_TEST_ROOT || os.tmpdir(), "streamhelper-"));
@@ -17,9 +18,44 @@ const path = require("node:path");
       app.stdout.once("data",data => resolve(data.toString().trim()));
     });
     browser = await chromium.launch({channel:"msedge"});
-    const page = await browser.newPage({acceptDownloads:true});
+    const context = await browser.newContext({acceptDownloads:true});
+    const page = await context.newPage();
     page.setDefaultTimeout(10000);
+    await context.routeWebSocket("ws://127.0.0.1:8080/", socket => {
+      socket.onMessage(incoming => {
+        const request = JSON.parse(incoming);
+        if (request.request !== "Subscribe" || !request.events.Twitch.includes("ChatMessage")) return;
+        socket.send(JSON.stringify({id:request.id, status:"ok"}));
+        socket.send(JSON.stringify({
+          event:{source:"Twitch", type:"ChatMessage"},
+          data:{messageId:"obs-1", text:"Привет из Twitch", user:{name:"Зритель"}},
+        }));
+      });
+      socket.send(JSON.stringify({request:"Hello"}));
+    });
     await page.goto(url);
+    const editorLink = page.getByRole("link",{name:"Чат для OBS"});
+    assert.equal(await page.locator(".rail nav a:last-child").getAttribute("href"),"/obs-chat");
+    await page.getByLabel("Тема").selectOption("dark");
+    await editorLink.click();
+    assert.equal(new URL(page.url()).pathname,"/obs-chat");
+    await page.getByRole("heading",{name:"Чат на стриме"}).waitFor();
+    assert.equal(await page.getByLabel("Тема").inputValue(),"dark");
+    await page.getByLabel("Тема").selectOption("light");
+    await page.getByRole("button",{name:"Подключить",exact:true}).click();
+    await page.locator("#preview-chat").getByText("Привет из Twitch",{exact:true}).waitFor();
+    const overlayDownload = page.waitForEvent("download");
+    await page.getByRole("button",{name:/Скачать оверлей для OBS/}).click();
+    const overlay = await overlayDownload;
+    assert.equal(overlay.suggestedFilename(),"obs-chat.html");
+    const overlayPath = path.join(directory,overlay.suggestedFilename());
+    await overlay.saveAs(overlayPath);
+    const overlayPage = await context.newPage();
+    await overlayPage.goto(pathToFileURL(overlayPath).href);
+    await overlayPage.locator("#chat").getByText("Привет из Twitch",{exact:true}).waitFor();
+    await overlayPage.close();
+    await page.getByRole("link",{name:"Вернуться в StreamHelper"}).click();
+    assert.equal(await page.getByLabel("Тема").inputValue(),"light");
     await page.getByRole("heading",{name:"Вопросы к стримеру"}).waitFor();
     await page.locator("#questions").getByText("Где база?", {exact:true}).waitFor();
     await page.locator("#questions").getByText("Новый", {exact:true}).waitFor();
@@ -101,7 +137,7 @@ const path = require("node:path");
         ["/api/sessions/1/publish","POST"],["/api/sessions/1/twitchclip","POST"]]) {
       assert.equal((await fetch(url+route,{method})).status,404);
     }
-    console.log("PASS Edge: marks, question queue, single session report, removed routes");
+    console.log("PASS Edge: OBS editor and overlay, marks, questions, single session report, removed routes");
   } finally {
     if (browser) await browser.close();
     if (app.exitCode === null && app.pid) await new Promise(resolve => {
