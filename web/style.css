@@ -66,6 +66,9 @@ main { width: min(100%, 1100px); min-width: 0; margin: 0 auto; padding: 2.4rem c
   background: #dcd0ff; color: #281746;
   font-size: .9rem; font-weight: 750; text-decoration: none;
 }
+.dashboard:not([data-panel]) .rail-footer { border-top: 0; }
+.rail-setup-link + .theme-control { border-top: 1px solid #3b574e; padding-top: .55rem; }
+[data-panel] .rail-setup-link + .theme-control { border-top: 0; padding-top: 0; }
 .rail-setup-link:hover { background: #eee6ff; }
 [data-panel] .rail-setup-link { display: none; }
 .service-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem .7rem; }
