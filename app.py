@@ -20,6 +20,9 @@ from streams import Problem, ROOT, Store
 STATIC = {
     "/": ("index.html", "text/html"),
     "/app.js": ("app.js", "text/javascript"),
+    **{f"/obs/{name}.png": (f"obs/{name}.png", "image/png")
+       for name in ("studio", "wizard", "sources", "mixer", "audio", "controls",
+                    "service", "output", "video", "keys", "scenes")},
     "/welcome": ("welcome.html", "text/html"),
     "/welcome.js": ("welcome.js", "text/javascript"),
     "/welcome.css": ("welcome.css", "text/css"),

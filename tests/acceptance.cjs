@@ -37,10 +37,17 @@ const {pathToFileURL} = require("node:url");
     await page.locator("#back").click();
     await page.waitForURL(url + "/");
     await page.goto(url + "/welcome");
-    for (let step = 1; step <= 7; step++) {
+    for (let step = 1; step <= 10; step++) {
       await page.locator("#next").click();
       await page.waitForURL(url + "/welcome#" + step);
-      await page.getByText("Шаг " + step + " из 7").waitFor();
+      await page.getByText("Шаг " + step + " из 10").waitFor();
+      await page.locator("#screen").evaluate(img => img.decode());
+      await page.locator("#zoom").click();
+      await page.locator("dialog button").click();
+      if (step === 6) {
+        await page.locator("#devices").click();
+        await page.locator("#screen[src='/obs/audio.png']").evaluate(img => img.decode());
+      }
       if (step === 5) {
         await page.locator("#speed").fill("3");
         assert.match(await page.locator("#advice").innerText(), /2100/);

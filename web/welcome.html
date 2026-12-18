@@ -20,17 +20,20 @@
   </article>
   <aside>
     <div class="window">
-      <div class="bar"><i></i><i></i><i></i><span id="caption"></span></div>
+      <div class="bar" id="caption"></div>
+      <button id="zoom" aria-label="Увеличить снимок OBS">
+        <span class="shot"><img id="screen" alt=""><span id="focus"></span></span>
+      </button>
+      <div id="targets" aria-label="Показать на снимке"></div>
+      <div class="credit"><a id="source" target="_blank" rel="noopener">OBS Project ↗</a>
+        <button id="expand">Увеличить ⤢</button></div>
       <div id="demo"></div>
     </div>
   </aside>
 </main>
-<template id="scene">
-  <div class="landscape"><div class="sun"></div><div class="ridge"></div><div class="near"></div>
-    <div class="camera"></div></div>
-  <div class="row"><span>Сцена</span><strong>Игра</strong></div>
-  <div class="row"><span>Источники</span><label><input type="checkbox" checked> Камера</label></div>
-  <div class="meter"></div>
-</template>
+<dialog aria-label="Снимок OBS Studio">
+  <form method="dialog"><button>Закрыть ×</button></form>
+  <div id="full"></div>
+</dialog>
 </body>
 </html>
