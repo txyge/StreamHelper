@@ -245,3 +245,10 @@ button, .button { color: light-dark(#fff, #15241b); }
   .count { padding-inline: .33rem; }
   .popout-link { min-width: 1.8rem; }
 }
+
+.history-actions { display: flex; flex-wrap: wrap; gap: 0 1.2rem; }
+.session-panel .history-actions button {
+  background: transparent; border: 0; color: #ffccbe; padding: .55rem 0;
+  font-size: .88rem; text-decoration: underline; text-underline-offset: .22rem;
+}
+.session-panel .history-actions button:hover { color: white; }

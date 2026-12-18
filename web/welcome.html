@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Первый стрим · StreamHelper</title>
+  <link rel="icon" href="/mixer.svg">
+  <link rel="stylesheet" href="/welcome.css">
+  <script defer src="/welcome.js"></script>
+</head>
+<body>
+<header><a href="/welcome"><img src="/mixer.svg" width="36" alt="">StreamHelper</a>
+  <a href="/">В панель →</a></header>
+<main>
+  <article>
+    <div id="progress"></div>
+    <h1 tabindex="-1"></h1>
+    <div id="copy"></div>
+    <nav><a id="back"></a><a id="next"></a></nav>
+  </article>
+  <aside>
+    <div class="window">
+      <div class="bar"><i></i><i></i><i></i><span id="caption"></span></div>
+      <div id="demo"></div>
+    </div>
+  </aside>
+</main>
+<template id="scene">
+  <div class="landscape"><div class="sun"></div><div class="ridge"></div><div class="near"></div>
+    <div class="camera"></div></div>
+  <div class="row"><span>Сцена</span><strong>Игра</strong></div>
+  <div class="row"><span>Источники</span><label><input type="checkbox" checked> Камера</label></div>
+  <div class="meter"></div>
+</template>
+</body>
+</html>

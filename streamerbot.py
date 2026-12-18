@@ -8,6 +8,7 @@ import time
 from datetime import datetime
 
 from chat import add_question, question_text
+from streams import create_session
 
 EVENTS = ["StreamOnline", "StreamOffline", "StreamUpdate", "StreamUpdateGameOnConnect",
           "ChatMessage", "PresentViewers", "UserBanned", "UserTimedOut",
@@ -152,7 +153,11 @@ class StreamerBot:
                 self.title = payload.get("status") or payload.get("title") or self.title
                 if kind == "StreamOnline":
                     external_id = payload.get("id")
-                    if external_id and db.execute("SELECT 1 FROM bot_streams WHERE external_id=?", (external_id,)).fetchone():
+                    if external_id and db.execute(
+                        "SELECT 1 FROM bot_streams WHERE external_id=? "
+                        "UNION ALL SELECT 1 FROM removed_twitch_streams WHERE external_id=?",
+                        (external_id, external_id),
+                    ).fetchone():
                         return
                     started = stamp(payload.get("startedAt"), at)
                     if row and started == row["started"] and db.execute(
@@ -164,8 +169,7 @@ class StreamerBot:
                         ended = row["id"]
                         row = None
                     if row is None:
-                        sid = db.execute("INSERT INTO sessions(title,started) VALUES (?,?)",
-                                         (self.title or "Прямой эфир Twitch", started)).lastrowid
+                        sid = create_session(db, self.title or "Прямой эфир Twitch", started)
                     else:
                         sid = row["id"]
                         db.execute("UPDATE sessions SET started=min(started,?) WHERE id=?", (started, sid))

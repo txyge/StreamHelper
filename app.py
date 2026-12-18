@@ -20,6 +20,9 @@ from streams import Problem, ROOT, Store
 STATIC = {
     "/": ("index.html", "text/html"),
     "/app.js": ("app.js", "text/javascript"),
+    "/welcome": ("welcome.html", "text/html"),
+    "/welcome.js": ("welcome.js", "text/javascript"),
+    "/welcome.css": ("welcome.css", "text/css"),
     "/help": ("help.html", "text/html"),
     "/obs-chat": ("obs-chat.html", "text/html"),
     "/summary.js": ("summary.js", "text/javascript"),
@@ -117,6 +120,12 @@ class Handler(BaseHTTPRequestHandler):
             content_type = mime if mime.startswith("image/") else mime + "; charset=utf-8"
             self.send_bytes((ROOT / "web" / name).read_bytes(), content_type)
             return
+        if method == "POST" and path == "/api/sessions/clear":
+            self.json_body()
+            with store.connect(write=True) as db:
+                result = streams.delete_history(db)
+            self.send_json(result)
+            return
         if path == "/api/sessions":
             with store.connect(write=method == "POST") as db:
                 if method == "POST":
@@ -144,6 +153,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.json_body()
                 self.server.donations.sync(sid)
                 self.send_json({"ok": True})
+                return
+            if method == "POST" and action == "delete":
+                self.json_body()
+                with store.connect(write=True) as db:
+                    result = streams.delete_history(db, sid)
+                self.send_json(result)
                 return
             if method == "GET" and action is None:
                 with store.connect() as db:
@@ -212,7 +227,7 @@ def main():
             existing = False
         if existing and args.data == default_data:
             if not args.no_browser:
-                webbrowser.open(address)
+                webbrowser.open(address + "welcome")
             return
         print(f"Could not use {address}. Close the program occupying this port and try again.", file=sys.stderr)
         if sys.stdin.isatty():
@@ -226,10 +241,10 @@ def main():
         server.bot = StreamerBot(server.store, server.donations.sync_later)
         server.bot.start()
         url = f"http://127.0.0.1:{server.server_port}/"
-        print(f"StreamHelper: {url}", flush=True)
-        if desktop and not args.no_browser:
+        print(f"StreamHelper: {url}welcome", flush=True)
+        if not args.no_browser:
             print("Close this window or press Ctrl+C to stop the server.", flush=True)
-            webbrowser.open(url)
+            webbrowser.open(url + "welcome")
         try:
             server.serve_forever()
         except KeyboardInterrupt:

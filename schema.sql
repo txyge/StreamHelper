@@ -3,6 +3,13 @@ CREATE TABLE IF NOT EXISTS sessions (
     id INTEGER PRIMARY KEY, title TEXT NOT NULL, started REAL NOT NULL, ended REAL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_live ON sessions ((1)) WHERE ended IS NULL;
+CREATE TABLE IF NOT EXISTS session_sequence (
+    id INTEGER PRIMARY KEY CHECK(id = 1), last_id INTEGER NOT NULL
+);
+INSERT OR IGNORE INTO session_sequence SELECT 1, COALESCE(MAX(id), 0) FROM sessions;
+CREATE TABLE IF NOT EXISTS removed_twitch_streams (
+    external_id TEXT PRIMARY KEY NOT NULL
+);
 CREATE TABLE IF NOT EXISTS marks (
     id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES sessions,
     seconds INTEGER NOT NULL, label TEXT NOT NULL, note TEXT NOT NULL

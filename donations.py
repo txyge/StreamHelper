@@ -155,6 +155,7 @@ class Donations:
             except (URLError, ValueError, KeyError, TypeError):
                 raise Problem("Не удалось получить историю DonationAlerts.", 502) from None
             with self.store.connect(write=True) as db:
+                session(db, sid)
                 db.execute("DELETE FROM session_donations WHERE session_id=?", (sid,))
                 db.executemany("INSERT OR REPLACE INTO session_donations VALUES (?,?,?,?,?,?)",
                                ((sid, *row) for row in contents))

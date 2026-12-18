@@ -63,9 +63,35 @@ def start(db, data):
     if db.execute("SELECT 1 FROM sessions WHERE ended IS NULL").fetchone():
         raise Problem("Сначала завершите активный эфир.", 409)
     title = field(data, "title", 120)
-    sid = db.execute("INSERT INTO sessions(title, started) VALUES (?, ?)",
-                     (title, time.time())).lastrowid
-    return {"id": sid}
+    return {"id": create_session(db, title, time.time())}
+
+
+def create_session(db, title, started):
+    last_id = db.execute("SELECT last_id FROM session_sequence WHERE id=1").fetchone()[0]
+    sid = db.execute("INSERT INTO sessions(id,title,started) VALUES (?,?,?)",
+                     (last_id + 1, title, started)).lastrowid
+    db.execute("UPDATE session_sequence SET last_id=? WHERE id=1", (sid,))
+    return sid
+
+
+def delete_history(db, sid=None):
+    if sid is not None and session(db, sid)["ended"] is None:
+        raise Problem("Можно удалить только завершённый эфир.", 409)
+    selection = "SELECT id FROM sessions WHERE ended IS NOT NULL"
+    params = ()
+    if sid is not None:
+        selection += " AND id=?"
+        params = (sid,)
+    db.execute(
+        "INSERT OR IGNORE INTO removed_twitch_streams "
+        "SELECT external_id FROM bot_streams WHERE external_id IS NOT NULL "
+        f"AND session_id IN ({selection})", params
+    )
+    for table in ("questions", "messages", "marks", "rules", "clips", "recordings",
+                  "bot_streams", "bot_people", "bot_topics", "session_donations", "donation_sync"):
+        db.execute(f"DELETE FROM {table} WHERE session_id IN ({selection})", params)
+    result = db.execute(f"DELETE FROM sessions WHERE id IN ({selection})", params)
+    return {"deleted": result.rowcount}
 
 
 def finish(db, sid, data):

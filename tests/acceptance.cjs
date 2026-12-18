@@ -33,7 +33,21 @@ const {pathToFileURL} = require("node:url");
       });
       socket.send(JSON.stringify({request:"Hello"}));
     });
-    await page.goto(url);
+    await page.goto(url + "/welcome");
+    await page.locator("#back").click();
+    await page.waitForURL(url + "/");
+    await page.goto(url + "/welcome");
+    for (let step = 1; step <= 7; step++) {
+      await page.locator("#next").click();
+      await page.waitForURL(url + "/welcome#" + step);
+      await page.getByText("Шаг " + step + " из 7").waitFor();
+      if (step === 5) {
+        await page.locator("#speed").fill("3");
+        assert.match(await page.locator("#advice").innerText(), /2100/);
+      }
+    }
+    await page.locator("#next").click();
+    await page.waitForURL(url + "/");
     const editorLink = page.getByRole("link",{name:"Чат для OBS"});
     assert.equal(await page.locator(".rail nav a:last-child").getAttribute("href"),"/obs-chat");
     await page.getByLabel("Тема").selectOption("dark");
@@ -137,6 +151,26 @@ const {pathToFileURL} = require("node:url");
         ["/api/sessions/1/publish","POST"],["/api/sessions/1/twitchclip","POST"]]) {
       assert.equal((await fetch(url+route,{method})).status,404);
     }
+    await page.goto(url);
+    page.once("dialog", dialog => dialog.dismiss());
+    await page.locator("#delete-session").click();
+    assert.equal((await fetch(endpoint)).status, 200);
+    page.once("dialog", dialog => dialog.accept());
+    await page.locator("#delete-session").click();
+    await page.locator("#session").waitFor({state:"hidden"});
+    assert.equal((await fetch(endpoint)).status, 404);
+    const sessions = url + "/api/sessions";
+    const post = (path, data = {}) => context.request.post(sessions + path, {data});
+    const archived = await (await post("", {title:"Архив"})).json();
+    assert.ok(archived.id > 1);
+    await post("/" + archived.id + "/finish");
+    const live = await (await post("", {title:"Сейчас"})).json();
+    assert.equal((await post("/" + live.id + "/delete")).status(), 409);
+    await page.reload();
+    page.once("dialog", dialog => dialog.accept());
+    await page.locator("#clear-history").click();
+    await page.locator("#clear-history").waitFor({state:"hidden"});
+    assert.deepEqual((await (await fetch(sessions)).json()).map(row => row.id), [live.id]);
     console.log("PASS Edge: OBS editor and overlay, marks, questions, single session report, removed routes");
   } finally {
     if (browser) await browser.close();

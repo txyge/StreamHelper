@@ -11,6 +11,7 @@
     <a href="#chat" data-session-link hidden><span aria-hidden="true">☷</span> Вопросы</a>
     <a href="#report" data-session-link hidden><span aria-hidden="true">▤</span> Итог</a>
     <a href="#connections"><span aria-hidden="true">⌁</span> Подключения</a>
+    <a href="/welcome#1"><span aria-hidden="true">▷</span> Настройка OBS</a>
     <a class="rail-page-link" href="/obs-chat">Чат для OBS <span aria-hidden="true">→</span></a>
   </nav>
 
@@ -31,6 +32,10 @@
     <div id="session" hidden>
       <p id="session-info"></p>
       <button id="finish" class="button button-outline" type="button">Завершить сессию</button>
+    </div>
+    <div class="history-actions">
+      <button id="delete-session" hidden>Удалить выбранный эфир</button>
+      <button id="clear-history" hidden>Очистить историю</button>
     </div>
     <form id="start">
       <label>Название <input name="title" maxlength="120" required></label>

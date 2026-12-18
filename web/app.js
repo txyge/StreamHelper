@@ -88,9 +88,13 @@ function list(id, items, render, empty) {
   }
 }
 
+let refreshVersion = 0;
 async function refresh(preferred = selected) {
+  const version = ++refreshVersion;
   const sessions = await request("/api/sessions");
+  if (version !== refreshVersion) return;
   const select = byId("sessions");
+  byId("clear-history").hidden = !sessions.some(item => item.ended !== null);
 
   const snapshot = JSON.stringify(sessions);
   if (snapshot !== sessionOptions) {
@@ -104,10 +108,12 @@ async function refresh(preferred = selected) {
   const latest = activeSession || sessions[0];
   const target = preferred === "" || sessions.some(item => String(item.id) === preferred)
     ? preferred : (latest ? String(latest.id) : "");
+  if (String(current?.session.id) !== target) byId("delete-session").hidden = true;
   selected = target;
   select.value = target;
   const detail = target ? await request("/api/sessions/" + target) : null;
-  if (selected !== target) return;
+  if (version !== refreshVersion || selected !== target) return;
+  byId("delete-session").hidden = !detail || detail.session.ended === null;
   current = detail;
   render();
 }
@@ -206,3 +212,15 @@ function renderChat() {
     if (!item.answered) itemButton(row, "Отметить отвеченным", "answer", item.id);
   }, "Вопросов пока нет.");
 }
+
+async function removeHistory(session) {
+  const target = session ? 'эфир «' + session.title + '» от ' + date(session.started)
+    : 'все завершённые эфиры';
+  if (!confirm('Удалить ' + target + ' из StreamHelper? Таймкоды, вопросы и данные отчётов будут удалены безвозвратно.')) return;
+  const path = session ? '/api/sessions/' + session.id + '/delete' : '/api/sessions/clear';
+  const result = await request(path, {});
+  await refresh(null);
+  return 'Удалено эфиров: ' + result.deleted;
+}
+byId("delete-session").addEventListener("click", run(() => removeHistory(current.session)));
+byId("clear-history").addEventListener("click", run(() => removeHistory(null)));
