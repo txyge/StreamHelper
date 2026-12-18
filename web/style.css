@@ -62,7 +62,7 @@ main { width: min(100%, 1100px); min-width: 0; margin: 0 auto; padding: 2.4rem c
 }
 .rail-setup-link {
   display: flex; align-items: center; gap: .55rem;
-  margin-top: .65rem; padding: .55rem .65rem; border-radius: .6rem;
+  margin-bottom: .65rem; padding: .55rem .65rem; border-radius: .6rem;
   background: #dcd0ff; color: #281746;
   font-size: .9rem; font-weight: 750; text-decoration: none;
 }
