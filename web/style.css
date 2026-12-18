@@ -60,6 +60,14 @@ main { width: min(100%, 1100px); min-width: 0; margin: 0 auto; padding: 2.4rem c
   min-width: 0; width: 100%; color-scheme: dark;
   color: #f1fff8; background: #19332c; border-color: #3b574e;
 }
+.rail-setup-link {
+  display: flex; align-items: center; gap: .55rem;
+  margin-top: .65rem; padding: .55rem .65rem; border-radius: .6rem;
+  background: #dcd0ff; color: #281746;
+  font-size: .9rem; font-weight: 750; text-decoration: none;
+}
+.rail-setup-link:hover { background: #eee6ff; }
+[data-panel] .rail-setup-link { display: none; }
 .service-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem .7rem; }
 .service-heading a { font-size: .85rem; }
 
@@ -228,6 +236,7 @@ button, .button { color: light-dark(#fff, #15241b); }
   background: var(--rail); border-radius: .65rem; border: 1px solid #3b574e;
 }
 @media (max-width: 700px) {
+  .dashboard:not([data-panel]) main { padding-bottom: 10rem; }
   .dashboard .rail-footer {
     position: fixed; z-index: 1; bottom: .6rem; left: .65rem; margin: 0;
     background: var(--rail); border-radius: .65rem; border: 1px solid #3b574e;
