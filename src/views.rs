@@ -23,7 +23,7 @@ fn shot(ui: &mut Ui, tex: &TextureHandle, target: &Value, zoom: bool) -> bool {
     }
     response.clicked()
 }
-fn color(v: &Value) -> Color32 {
+pub fn color(v: &Value) -> Color32 {
     Color32::from_hex(text(v)).unwrap_or(Color32::WHITE)
 }
 impl Panel {
@@ -38,7 +38,7 @@ impl Panel {
         let data = self.guide[n].clone();
         let total = list(&self.guide).len() - 1;
         ui.horizontal(|ui| {
-            ui.label(RichText::new("StreamHelper").strong().size(23.));
+            ui.label(bold("StreamHelper", 23.));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button("В панель >").clicked() {
                     self.screen = Screen::Dashboard;
@@ -97,8 +97,10 @@ impl Panel {
         let tex = self.texture.as_ref().unwrap().1.clone();
         ui.columns(2, |cols| {
             let ui = &mut cols[0];
-            card().show(ui, |ui| {
-                ui.label(RichText::new(text(&data["title"])).strong().size(32.));
+            card(ui).show(ui, |ui| {
+                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                    ui.label(bold(text(&data["title"]), 32.));
+                });
                 ui.label(text(&data["copy"]));
                 if n == 1 {
                     ui.hyperlink_to("Скачать OBS Studio", "https://obsproject.com/ru/download");
@@ -148,53 +150,57 @@ impl Panel {
                     }
                 });
             });
-            card().fill(INK).show(&mut cols[1], |ui| {
-                ui.colored_label(
-                    GREEN,
-                    if self.audio {
-                        "Аудио · Устройства"
-                    } else {
-                        text(&data["caption"])
-                    },
-                );
-                if shot(ui, &tex, &targets[self.target], false) {
-                    self.zoom = true;
-                }
-                ui.horizontal_wrapped(|ui| {
-                    for (i, t) in list(targets).iter().enumerate() {
-                        if ui
-                            .add(Button::new(RichText::new(text(&t[0])).color(INK)).fill(
-                                if self.target == i {
-                                    GREEN
-                                } else {
-                                    Color32::LIGHT_GRAY
-                                },
-                            ))
-                            .clicked()
-                        {
-                            self.target = i;
-                        }
-                    }
-                });
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("Увеличить").clicked() {
+            Frame::new()
+                .inner_margin(18)
+                .corner_radius(16)
+                .fill(INK)
+                .show(&mut cols[1], |ui| {
+                    ui.colored_label(
+                        GREEN,
+                        if self.audio {
+                            "Аудио · Устройства"
+                        } else {
+                            text(&data["caption"])
+                        },
+                    );
+                    if shot(ui, &tex, &targets[self.target], false) {
                         self.zoom = true;
                     }
-                    if n == 6
-                        && ui
-                            .button(if self.audio {
-                                "К микшеру"
-                            } else {
-                                "Выбор устройств"
-                            })
-                            .clicked()
-                    {
-                        self.audio = !self.audio;
-                        self.target = 0;
-                    }
-                    ui.colored_label(Color32::LIGHT_GRAY, "OBS Studio 33.0.3 · Linux");
+                    ui.horizontal_wrapped(|ui| {
+                        for (i, t) in list(targets).iter().enumerate() {
+                            if ui
+                                .add(Button::new(RichText::new(text(&t[0])).color(INK)).fill(
+                                    if self.target == i {
+                                        GREEN
+                                    } else {
+                                        Color32::LIGHT_GRAY
+                                    },
+                                ))
+                                .clicked()
+                            {
+                                self.target = i;
+                            }
+                        }
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Увеличить").clicked() {
+                            self.zoom = true;
+                        }
+                        if n == 6
+                            && ui
+                                .button(if self.audio {
+                                    "К микшеру"
+                                } else {
+                                    "Выбор устройств"
+                                })
+                                .clicked()
+                        {
+                            self.audio = !self.audio;
+                            self.target = 0;
+                        }
+                        ui.colored_label(Color32::LIGHT_GRAY, "OBS Studio 33.0.3 · Linux");
+                    });
                 });
-            });
         });
         if self.zoom {
             Window::new("OBS Studio")
@@ -209,14 +215,14 @@ impl Panel {
         Ok(())
     }
     fn connections(&mut self, ui: &mut Ui) {
-        card().show(ui, |ui| {
+        card(ui).show(ui, |ui| {
             ui.heading("Streamer.bot");
             ui.label(&self.bot);
             ui.label("В Platforms > Twitch > Accounts войдите как Broadcaster. В Servers/Clients > WebSocket Server задайте 127.0.0.1, порт 8080, путь / и нажмите Start.");
             ui.label("Для другого адреса или пароля задайте STREAMERBOT_WS и STREAMERBOT_PASSWORD перед запуском. Проверьте чат командой !вопрос Как дела?");
             ui.hyperlink_to("Настройка WebSocket", "https://docs.streamer.bot/api/websocket/guide/configuration");
         });
-        card().show(ui, |ui| {
+        card(ui).show(ui, |ui| {
             ui.heading("DonationAlerts");
             ui.label(&self.da);
             ui.hyperlink_to(
@@ -284,7 +290,7 @@ impl Panel {
             self.report["duration"] =
                 json!((now() - self.report["started_at"].as_f64().unwrap_or_default()) as u64);
         }
-        card().show(ui, |ui| {
+        card(ui).show(ui, |ui| {
             ui.label(credits(&self.report));
         });
         Ok(())
@@ -293,8 +299,23 @@ impl Panel {
         let mut export = false;
         let mut save = false;
         ui.columns(2, |cols| {
-            self.preview(&mut cols[0]);
-            self.controls(&mut cols[1], &mut save, &mut export);
+            card(&cols[0]).show(&mut cols[0], |ui| {
+                ui.set_width(ui.available_width());
+                self.preview(ui);
+                ui.separator();
+                if let Err(e) = self.profiles(ui) {
+                    self.error = e.to_string();
+                }
+            });
+            card(&cols[1]).show(&mut cols[1], |ui| {
+                ui.set_width(ui.available_width());
+                self.controls(ui);
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    save = ui.button("Сохранить").clicked();
+                    export = action(ui, "Оверлей для OBS");
+                });
+            });
         });
         if save || export {
             let url = url::Url::parse(text(&self.settings["url"]))?;
@@ -314,151 +335,6 @@ impl Panel {
         }
         Ok(())
     }
-
-    fn preview(&mut self, ui: &mut Ui) {
-        card().fill(INK).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.colored_label(GREEN, "Предпросмотр");
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Пример").clicked() {
-                    self.demo = true;
-                }
-                if ui.button("Чат Twitch").clicked() {
-                    self.demo = false;
-                }
-                if ui.button("Очистить").clicked() {
-                    self.demo = false;
-                    self.chat.clear();
-                }
-            });
-            if !self.demo {
-                ui.colored_label(Color32::WHITE, &self.bot);
-            }
-            ui.add_space(18.);
-            let samples = vec![
-                ("neon_fox".into(), "Всем привет, хорошего стрима!".into()),
-                ("lisa_live".into(), "Какой сегодня план?".into()),
-                ("pixelpilot".into(), "Успел к началу!".into()),
-            ];
-            let lines = if self.demo { &samples } else { &self.chat };
-            let cfg = &self.settings;
-            let size = cfg["size"].as_f64().unwrap_or(18.) as f32;
-            let limit = cfg["limit"].as_u64().unwrap_or(8) as usize;
-            for (nick, body) in lines.iter().skip(lines.len().saturating_sub(limit)) {
-                let bg = color(&cfg["background"])
-                    .gamma_multiply(cfg["opacity"].as_f64().unwrap_or(0.) as f32 / 100.);
-                Frame::new()
-                    .inner_margin(10)
-                    .corner_radius(cfg["radius"].as_u64().unwrap_or(0) as u8)
-                    .fill(bg)
-                    .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(nick)
-                                .size(size)
-                                .color(color(&cfg["accent"]))
-                                .strong(),
-                        );
-                        ui.label(RichText::new(body).size(size).color(color(&cfg["text"])));
-                    });
-            }
-        });
-        ui.label("В OBS добавьте источник «Браузер», включите «Локальный файл» и выберите obs-chat.html.");
-        ui.label("Предпросмотр упрощён. Шрифты, значки и анимации отображаются в OBS.");
-    }
-    fn controls(&mut self, ui: &mut Ui, save: &mut bool, export: &mut bool) {
-        let cfg = &mut self.settings;
-        ui.horizontal_wrapped(|ui| {
-            for (key, label) in [
-                ("crystal", "Кристаллы"),
-                ("card", "Карточки"),
-                ("neon", "Неон"),
-                ("caption", "Текст"),
-            ] {
-                if ui.selectable_label(cfg["style"] == key, label).clicked() {
-                    cfg["style"] = json!(key);
-                    for (k, v) in self.styles["presets"][key].as_object().unwrap() {
-                        cfg[k] = v.clone()
-                    }
-                }
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            for (key, label) in [
-                ("accent", "Акцент"),
-                ("text", "Текст"),
-                ("background", "Плашка"),
-            ] {
-                let mut c = color(&cfg[key]);
-                if ui.color_edit_button_srgba(&mut c).changed() {
-                    cfg[key] = json!(format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b()))
-                }
-                ui.label(label);
-            }
-        });
-        ComboBox::from_label("Шрифт")
-            .selected_text(text(&cfg["font"]))
-            .show_ui(ui, |ui| {
-                for key in [
-                    "default",
-                    "rubik",
-                    "trebuchet",
-                    "bahnschrift",
-                    "georgia",
-                    "palatino",
-                    "cascadia",
-                    "comic",
-                    "runes",
-                    "italic",
-                    "script",
-                ] {
-                    ui.selectable_value(&mut cfg["font"], json!(key), key);
-                }
-            });
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut cfg["align"], json!("left"), "Слева");
-            ui.selectable_value(&mut cfg["align"], json!("right"), "Справа");
-        });
-        for (k, label, min, max) in [
-            ("size", "Размер", 12, 48),
-            ("opacity", "Фон, %", 0, 100),
-            ("radius", "Скругление", 0, 32),
-            ("limit", "Сообщений", 1, 40),
-            ("ttl", "Исчезают через, с", 0, 300),
-        ] {
-            let mut x = cfg[k].as_i64().unwrap_or(min);
-            if ui.add(Slider::new(&mut x, min..=max).text(label)).changed() {
-                cfg[k] = json!(x);
-            }
-        }
-        ui.horizontal_wrapped(|ui| {
-            for (k, label) in [
-                ("nickColors", "Цвета ников"),
-                ("emotes", "Эмоции"),
-                ("badges", "Значки"),
-                ("timestamps", "Время"),
-            ] {
-                let mut x = cfg[k] == true;
-                if ui.checkbox(&mut x, label).changed() {
-                    cfg[k] = json!(x);
-                }
-            }
-        });
-        ui.label("WebSocket для оверлея");
-        let mut address = text(&cfg["url"]).to_owned();
-        if ui.text_edit_singleline(&mut address).changed() {
-            cfg["url"] = json!(address);
-        }
-        ui.add(
-            TextEdit::singleline(&mut self.password)
-                .password(true)
-                .hint_text("Пароль для файла OBS"),
-        );
-        if !self.password.is_empty() {
-            ui.label("Пароль будет записан в HTML. Храните файл локально.");
-        }
-        *save = ui.button("Сохранить настройки").clicked();
-        *export = action(ui, "Сохранить оверлей для OBS");
-    }
 }
 impl eframe::App for Panel {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
@@ -477,11 +353,11 @@ impl eframe::App for Panel {
                 Event::Bot(s) => self.bot = s,
                 Event::Da(s) => self.da = s,
                 Event::Finish(id) => self.job(Job::Sync(id, true)),
-                Event::Chat(n, b) => {
+                Event::Chat(line) => {
                     if self.chat.len() >= 40 {
                         self.chat.remove(0);
                     }
-                    self.chat.push((n, b));
+                    self.chat.push(line);
                 }
             }
         }
@@ -491,44 +367,47 @@ impl eframe::App for Panel {
         if self.screen != Screen::Guide {
             self.sidebar(ctx)
         }
-        CentralPanel::default().show(ctx, |ui| {
-            if !self.error.is_empty() {
-                ui.horizontal_wrapped(|ui| {
-                    if ui.small_button("×").clicked() {
-                        self.error.clear()
-                    }
-                    ui.label(&self.error);
-                });
-            }
-            ScrollArea::vertical()
-                .id_salt((self.screen as u8, self.step))
-                .show(ui, |ui| {
-                    ui.add_space(12.);
-                    let result = match self.screen {
-                        Screen::Guide => self.lesson(ui),
-                        Screen::Dashboard => {
-                            ui.heading("Панель стримера");
-                            self.dashboard(ui)
+        CentralPanel::default()
+            .frame(
+                Frame::new()
+                    .inner_margin(24)
+                    .fill(ctx.style().visuals.panel_fill),
+            )
+            .show(ctx, |ui| {
+                if !self.error.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.small_button("×").clicked() {
+                            self.error.clear()
                         }
-                        Screen::Connections => {
-                            ui.heading("Подключения");
-                            self.connections(ui);
-                            Ok(())
+                        ui.label(&self.error);
+                    });
+                }
+                ScrollArea::vertical()
+                    .id_salt((self.screen as u8, self.step))
+                    .show(ui, |ui| {
+                        ui.add_space(12.);
+                        let result = match self.screen {
+                            Screen::Guide => self.lesson(ui),
+                            Screen::Dashboard => self.dashboard(ui),
+                            Screen::Connections => {
+                                ui.heading("Подключения");
+                                self.connections(ui);
+                                Ok(())
+                            }
+                            Screen::Chat => {
+                                ui.label(bold("Чат для OBS", 29.));
+                                self.editor(ui)
+                            }
+                            Screen::Report => {
+                                ui.heading("Итог трансляции");
+                                self.summary(ui)
+                            }
+                        };
+                        if let Err(e) = result {
+                            self.error = e.to_string();
                         }
-                        Screen::Chat => {
-                            ui.heading("Чат для OBS");
-                            self.editor(ui)
-                        }
-                        Screen::Report => {
-                            ui.heading("Итог трансляции");
-                            self.summary(ui)
-                        }
-                    };
-                    if let Err(e) = result {
-                        self.error = e.to_string();
-                    }
-                });
-        });
+                    });
+            });
         if let Some(id) = self.confirm {
             Modal::new(Id::new("remove")).show(ctx, |ui| {
                 ui.heading(if id.is_some() {

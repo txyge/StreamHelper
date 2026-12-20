@@ -254,10 +254,12 @@ pub fn listen(db: &mut Connection, tx: &Sender, address: &str, password: &str) -
         }
         if msg["event"]["type"] == "ChatMessage" {
             let p = &msg["data"];
-            tx.send(Event::Chat(
-                first(&p["user"], &["name", "login"]).into(),
-                text(&p["text"]).into(),
-            ))?;
+            tx.send(Event::Chat(crate::ChatLine {
+                nick: first(&p["user"], &["name", "displayName", "login"]).into(),
+                body: text(&p["text"]).into(),
+                color: eframe::egui::Color32::from_hex(text(&p["user"]["color"])).ok(),
+                received: now(),
+            }))?;
         }
         let tr = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let ended = topic.apply(&tr, &msg)?;

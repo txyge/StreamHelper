@@ -1,5 +1,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod bot;
+mod design;
+mod editor;
+use design::*;
 mod db;
 mod services;
 mod views;
@@ -11,9 +14,15 @@ use serde_json::{Value, json};
 use services::Job;
 use std::{env, fs, path::PathBuf, sync::mpsc, thread, time::Duration};
 type Sender = mpsc::SyncSender<Event>;
+struct ChatLine {
+    nick: String,
+    body: String,
+    color: Option<Color32>,
+    received: f64,
+}
 enum Event {
     Bot(String),
-    Chat(String, String),
+    Chat(ChatLine),
     Da(String),
     Finish(i64),
 }
@@ -22,18 +31,12 @@ const INK: Color32 = Color32::from_rgb(16, 39, 35);
 const PURPLE: Color32 = Color32::from_rgb(218, 201, 255);
 fn action(ui: &mut Ui, label: &str) -> bool {
     ui.add(
-        Button::new(RichText::new(label).strong().color(INK))
+        Button::new(bold(label, 14.).color(INK))
+            .stroke(Stroke::NONE)
             .fill(GREEN)
             .corner_radius(8),
     )
     .clicked()
-}
-fn card() -> Frame {
-    Frame::group(&Style::default())
-        .inner_margin(18)
-        .corner_radius(14)
-        .stroke(Stroke::NONE)
-        .fill(Color32::from_rgba_unmultiplied(104, 159, 139, 23))
 }
 fn main() -> Result<()> {
     let mut dir = PathBuf::from(
@@ -129,6 +132,10 @@ fn main() -> Result<()> {
         secret: String::new(),
         chat: vec![],
         demo: true,
+        chat_tab: 0,
+        profile: 0,
+        stage: 0,
+        samples: 3,
         password: String::new(),
         id: None,
         follow: true,
@@ -149,25 +156,7 @@ fn main() -> Result<()> {
         "StreamHelper",
         options,
         Box::new(move |cc| {
-            cc.egui_ctx.all_styles_mut(|s| {
-                if s.visuals.dark_mode {
-                    s.visuals.panel_fill = Color32::from_rgb(15, 27, 24);
-                    s.visuals.widgets.noninteractive.fg_stroke.color =
-                        Color32::from_rgb(215, 232, 224);
-                    s.visuals.widgets.inactive.fg_stroke.color = Color32::from_rgb(230, 242, 235);
-                }
-                s.spacing.item_spacing = vec2(10., 10.);
-                s.spacing.button_padding = vec2(14., 9.);
-                s.spacing.interact_size.y = 34.;
-                for (kind, font) in &mut s.text_styles {
-                    font.size = if *kind == TextStyle::Heading {
-                        25.
-                    } else {
-                        16.
-                    };
-                }
-                s.visuals.selection.bg_fill = Color32::from_rgb(42, 112, 89);
-            });
+            design::install(&cc.egui_ctx);
             Ok(Box::new(app))
         }),
     )
@@ -202,8 +191,12 @@ struct Panel {
     da: String,
     client: String,
     secret: String,
-    chat: Vec<(String, String)>,
+    chat: Vec<ChatLine>,
     demo: bool,
+    chat_tab: usize,
+    profile: usize,
+    stage: usize,
+    samples: usize,
     password: String,
     id: Option<i64>,
     follow: bool,
@@ -281,36 +274,50 @@ impl Panel {
     }
     fn sidebar(&mut self, ctx: &Context) {
         SidePanel::left("nav")
-            .exact_width(206.)
+            .exact_width(220.)
             .resizable(false)
             .frame(Frame::new().inner_margin(16).fill(INK))
             .show(ctx, |ui| {
                 ui.visuals_mut().override_text_color = Some(Color32::WHITE);
                 ui.add_space(10.);
-                ui.label(
-                    RichText::new("StreamHelper")
-                        .strong()
-                        .size(23.)
-                        .color(GREEN),
-                );
+                ui.horizontal(|ui| {
+                    let (logo, _) = ui.allocate_exact_size(vec2(32., 32.), Sense::hover());
+                    ui.painter()
+                        .rect_stroke(logo, 8., Stroke::new(1.7, GREEN), StrokeKind::Inside);
+                    icon(ui, logo.center(), 5, GREEN);
+                    ui.label(bold("StreamHelper", 18.).color(Color32::WHITE));
+                });
                 ui.add_space(24.);
-                for (page, label) in [
+                for (i, (page, label)) in [
                     (Screen::Dashboard, "Панель эфира"),
-                    (Screen::Report, "Итог трансляции"),
+                    (Screen::Report, "Итог эфира"),
                     (Screen::Chat, "Чат для OBS"),
                     (Screen::Connections, "Подключения"),
-                ] {
-                    if ui
-                        .add_sized(
-                            [ui.available_width(), 42.],
-                            Button::new(label).fill(if self.screen == page {
-                                Color32::from_rgb(43, 83, 71)
-                            } else {
-                                INK
-                            }),
-                        )
-                        .clicked()
-                    {
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let (rect, res) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), 43.), Sense::click());
+                    let active = self.screen == page;
+                    let fill = if active {
+                        rgb(40, 84, 71)
+                    } else if res.hovered() {
+                        rgb(28, 66, 56)
+                    } else {
+                        INK
+                    };
+                    ui.painter().rect_filled(rect, 9., fill);
+                    let fg = if active { GREEN } else { rgb(202, 224, 216) };
+                    icon(ui, rect.left_center() + vec2(21., 0.), i, fg);
+                    ui.painter().text(
+                        rect.left_center() + vec2(42., 0.),
+                        Align2::LEFT_CENTER,
+                        label,
+                        FontId::new(14., FontFamily::Name("Bold".into())),
+                        fg,
+                    );
+                    if res.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                         self.screen = page;
                     }
                 }
@@ -340,7 +347,8 @@ impl Panel {
                     if ui
                         .add_sized(
                             [ui.available_width(), 42.],
-                            Button::new(RichText::new("Настройка OBS").color(INK).strong())
+                            Button::new(bold("Настройка OBS", 15.).color(INK))
+                                .stroke(Stroke::NONE)
                                 .fill(PURPLE),
                         )
                         .clicked()
@@ -392,19 +400,46 @@ impl Panel {
         self.refresh()
     }
     fn dashboard(&mut self, ui: &mut Ui) -> Result<()> {
-        self.history(ui)?;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(bold("Панель стримера", 29.));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if !self.sessions.is_empty() {
+                    ui.allocate_ui_with_layout(
+                        vec2(ui.available_width().min(335.), 54.),
+                        Layout::top_down(Align::Min),
+                        |ui| self.history(ui),
+                    )
+                    .inner?;
+                }
+                Ok::<(), anyhow::Error>(())
+            })
+            .inner
+        })
+        .inner?;
+        ui.add_space(4.);
         let active = self.sessions.iter().any(|s| s["ended"].is_null());
         if !active {
             let mut launch = false;
-            card().show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.heading("Новая сессия");
+            hero(ui, |ui| {
+                let width = ui.available_width();
+                if width > 620. {
+                    wave(
+                        ui,
+                        Rect::from_center_size(
+                            ui.cursor().left_top() + vec2(width * 0.835, 48.),
+                            vec2(width * 0.29, 78.),
+                        ),
+                    );
+                }
+                ui.label(bold("Новая сессия", 27.).color(Color32::WHITE));
+                ui.colored_label(rgb(192, 225, 211), "Название эфира");
                 ui.horizontal_wrapped(|ui| {
                     ui.add(
                         TextEdit::singleline(&mut self.title)
-                            .hint_text("Название эфира")
+                            .margin(Margin::symmetric(10, 9))
+                            .hint_text("Например, вечерний стрим")
                             .char_limit(120)
-                            .desired_width(320.),
+                            .desired_width((width * 0.64 - 155.).max(200.)),
                     );
                     launch = action(ui, "Начать сессию");
                 });
@@ -421,44 +456,81 @@ impl Panel {
             }
         }
         let Some(id) = self.id else {
-            ui.label("Для автоматического старта подключите Streamer.bot.");
+            ui.add_space(10.);
+            ui.heading("Подключения");
+            ui.columns(2, |cols| {
+                let mut open = false;
+                for (col, (name, status, accent)) in cols.iter_mut().zip([
+                    ("Streamer.bot", self.bot.as_str(), PURPLE),
+                    ("DonationAlerts", self.da.as_str(), GREEN),
+                ]) {
+                    card(col).show(col, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            let (rect, _) = ui.allocate_exact_size(vec2(34., 34.), Sense::hover());
+                            ui.painter().rect_filled(rect, 9., accent);
+                            icon(ui, rect.center(), 3, INK);
+                            ui.label(bold(name, 17.));
+                        });
+                        ui.label(status);
+                        open |= ui.button("Настроить").clicked();
+                    });
+                }
+                if open {
+                    self.screen = Screen::Connections;
+                }
+            });
             return Ok(());
         };
         let live = self.report["ended_at"].is_null();
         let mut finish = false;
         let t = self.report["started_at"].as_f64().unwrap_or_default();
-        card().fill(Color32::from_rgb(21, 68, 59)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.colored_label(
-                GREEN,
+        hero(ui, |ui| {
+            let width = ui.available_width();
+            let right = ui.cursor().left_top() + vec2(width - 122., 0.);
+            wave(
+                ui,
+                Rect::from_center_size(right + vec2(0., 20.), vec2(216., 42.)),
+            );
+            ui.painter().text(
+                right + vec2(0., 72.),
+                Align2::CENTER_CENTER,
+                clock(self.report["ended_at"].as_f64().unwrap_or_else(now) - t),
+                FontId::monospace(38.),
+                Color32::WHITE,
+            );
+            ui.painter().text(
+                right + vec2(0., 107.),
+                Align2::CENTER_CENTER,
                 if live {
-                    "В эфире"
+                    "От начала эфира"
                 } else {
-                    "Эфир завершён"
+                    "Длительность"
                 },
+                FontId::proportional(14.),
+                GREEN,
             );
-            ui.label(
-                RichText::new(text(&self.report["title"]))
-                    .strong()
-                    .size(24.)
-                    .color(Color32::WHITE),
-            );
-            ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    RichText::new(clock(
-                        self.report["ended_at"].as_f64().unwrap_or_else(now) - t,
-                    ))
-                    .monospace()
-                    .size(32.)
-                    .color(GREEN),
+            ui.set_max_width(width - 250.);
+            ui.horizontal(|ui| {
+                let (dot, _) = ui.allocate_exact_size(vec2(10., 10.), Sense::hover());
+                ui.painter()
+                    .circle_filled(dot.center(), 5., if live { GREEN } else { PURPLE });
+                ui.colored_label(
+                    GREEN,
+                    if live {
+                        "В эфире"
+                    } else {
+                        "Эфир завершён"
+                    },
                 );
-                ui.colored_label(Color32::WHITE, date(t));
-                if live {
-                    finish = ui.button("Завершить сессию").clicked();
-                } else if ui.button("Удалить эфир").clicked() {
-                    self.confirm = Some(Some(id))
-                }
             });
+            ui.label(bold(text(&self.report["title"]), 26.).color(Color32::WHITE));
+            ui.colored_label(rgb(192, 225, 211), format!("Начало  {}", date(t)));
+            if live {
+                finish = ui.button("Завершить сессию").clicked();
+            } else if ui.button("Удалить эфир").clicked() {
+                self.confirm = Some(Some(id))
+            }
         });
         if finish {
             if self.db.execute(
@@ -473,7 +545,12 @@ impl Panel {
         }
         ui.columns(2, |cols| -> Result<()> {
             for (i, col) in cols.iter_mut().enumerate() {
-                card().show(col, |ui| self.work(ui, i, false)).inner?;
+                card(col)
+                    .show(col, |ui| {
+                        ui.set_min_height(222.);
+                        self.work(ui, i, false)
+                    })
+                    .inner?;
             }
             Ok(())
         })?;
@@ -488,7 +565,10 @@ impl Panel {
         let Some(id) = self.id else { return Ok(()) };
         ui.set_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
-            ui.heading(["Таймкоды", "Вопросы"][i]);
+            let (rect, _) = ui.allocate_exact_size(vec2(32., 32.), Sense::hover());
+            ui.painter().rect_filled(rect, 9., [GREEN, PURPLE][i]);
+            icon(ui, rect.center(), [4, 2][i], INK);
+            ui.label(bold(["Таймкоды", "Вопросы"][i], 18.));
             if !popup && ui.small_button("В окно").clicked() {
                 self.pop[i] = true;
             }
@@ -498,12 +578,14 @@ impl Panel {
                 ui.add(
                     TextEdit::singleline(&mut self.label)
                         .char_limit(120)
+                        .margin(Margin::symmetric(10, 9))
                         .hint_text("Подпись момента")
                         .desired_width(f32::INFINITY),
                 );
                 ui.add(
                     TextEdit::singleline(&mut self.note)
                         .char_limit(500)
+                        .margin(Margin::symmetric(10, 9))
                         .hint_text("Заметка")
                         .desired_width(f32::INFINITY),
                 );
@@ -537,7 +619,7 @@ impl Panel {
                 }
                 count += 1;
                 ui.separator();
-                ui.strong(text(&q["nick"]));
+                ui.label(bold(text(&q["nick"]), 15.));
                 ui.label(text(&q["body"]));
                 if answered {
                     ui.weak("Отвечен");
@@ -550,7 +632,7 @@ impl Panel {
                 }
             }
             if count == 0 {
-                ui.weak("Вопросы из чата появятся по команде !вопрос");
+                ui.label("Вопросы из чата появятся по команде !вопрос");
             }
         }
         Ok(())

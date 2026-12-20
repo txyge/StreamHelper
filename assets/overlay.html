@@ -86,7 +86,39 @@
   .chat-time { opacity: .76; font-size: .73em; margin-right: .55em; }
   @keyframes chat-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
   @keyframes crystal-shimmer { from { opacity: .58; } to { opacity: 1; } }
-  @media(prefers-reduced-motion: reduce) { .chat-message, .chat-spark { animation: none; } }
+  .chat-stream[data-style=bubble] .chat-message {
+    border: 0; border-bottom-left-radius: 3px; box-shadow: 0 3px 8px #0002;
+  }
+  .chat-stream[data-style=bubble][data-align=right] .chat-message {
+    border-bottom-left-radius: var(--chat-radius); border-bottom-right-radius: 3px;
+  }
+  .chat-stream[data-style=terminal] .chat-message {
+    border: 0; font-family: Consolas, monospace; box-shadow: inset 0 -1px var(--chat-glow);
+  }
+  .chat-stream[data-style=terminal] .chat-name::before { content: "> "; }
+  .chat-stream[data-style=sunset] .chat-message {
+    border: 0; background: linear-gradient(110deg, var(--chat-glow), transparent 80%), var(--chat-background);
+    border-top: 2px solid var(--chat-accent);
+  }
+  .chat-stream[data-style=ice] .chat-message {
+    border: 1px solid #ffffff99; box-shadow: 0 3px 12px #16365033;
+  }
+  .chat-stream:is([data-style=ice],[data-style=bubble]) .chat-name[style] {
+    color: color-mix(in srgb, var(--chat-name) 45%, var(--chat-text));
+  }
+  .chat-stream[data-style=ice] .chat-name::before { content: "● "; }
+  .chat-stream .chat-message { max-width: var(--chat-width); }
+  .chat-stream .chat-message .chat-author { font-size: var(--chat-nickSize); }
+  .chat-stream[data-stack=true] .chat-body { display: block; }
+  .chat-stream[data-stack=false] .chat-message :is(.chat-author,.chat-body) { display: inline; }
+  @keyframes slide { from { opacity: 0; transform: translateX(-36px); } }
+  @keyframes fade { from { opacity: 0; } }
+  @keyframes pop { from { opacity: 0; transform: scale(.8); } }
+  .chat-stream[data-motion=slide] .chat-message { animation: slide .32s ease-out both; }
+  .chat-stream[data-motion=fade] .chat-message { animation: fade .38s ease-out both; }
+  .chat-stream[data-motion=pop] .chat-message { animation: pop .3s ease-out both; }
+  .chat-stream[data-motion=none] .chat-message, .chat-stream[data-motion=none] .chat-spark { animation: none; }
+  @media(prefers-reduced-motion: reduce) { .chat-message, .chat-spark { animation: none !important; } }
 </style></head><body><div class="chat-stream" id="chat"></div><script>
 function createChat(root, settings) {
   const rows = [];
@@ -172,7 +204,7 @@ function createChat(root, settings) {
     body.append(config.emotes ? bodyFor(message.text, message.emotes) : displayText(message.text));
     if (!isCrystal) {
       author.append(name);
-      element.append(author, '  ', body);
+      element.append(author, config.stacked ? '' : '  ', body);
       return;
     }
     const crystal = document.createElement('span');
@@ -183,7 +215,7 @@ function createChat(root, settings) {
     spark.style.animationDelay = `${-(row.received % 3500)}ms`;
     crystal.append(spark);
     author.prepend(crystal);
-    element.append(author, body);
+    element.append(author, config.stacked ? '' : '  ', body);
   }
 
   function remove(index) {
@@ -212,6 +244,11 @@ function createChat(root, settings) {
     root.dataset.style = next.style;
     root.dataset.align = next.align;
     root.dataset.font = next.font;
+    root.dataset.stack = next.stacked;
+    root.dataset.motion = next.motion;
+    root.style.gap = next.gap + 'px';
+    root.style.setProperty('--chat-width', next.width + '%');
+    root.style.setProperty('--chat-nickSize', next.nickSize + '%');
     const alpha = Math.round(next.opacity * 2.55).toString(16).padStart(2, '0');
     const vars = { text: next.text, accent: next.accent, background: next.background + alpha, glow: next.accent + '44', size: `${next.size}px`, radius: `${next.radius}px` };
     for (const [key, value] of Object.entries(vars)) root.style.setProperty(`--chat-${key}`, value);
@@ -265,7 +302,7 @@ function createChat(root, settings) {
 
   function add(message, animate = true) {
     if (message.id && rows.some((row) => row.message.id === message.id)) return;
-    const floating = animate && config.style === 'crystal' && !reducedMotion.matches && typeof root.animate === 'function';
+    const floating = animate && config.motion === 'auto' && config.style === 'crystal' && !reducedMotion.matches && typeof root.animate === 'function';
     const previous = floating ? rows.map((oldRow) => {
       const style = getComputedStyle(oldRow.element);
       const matrix = style.transform === 'none' ? null : new DOMMatrixReadOnly(style.transform);

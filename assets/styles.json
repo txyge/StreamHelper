@@ -15,7 +15,12 @@
     "badges": true,
     "emotes": true,
     "timestamps": false,
-    "url": "ws://127.0.0.1:8080/"
+    "url": "ws://127.0.0.1:8080/",
+    "gap": 10,
+    "width": 96,
+    "nickSize": 87,
+    "motion": "auto",
+    "stacked": true
   },
   "presets": {
     "crystal": {
@@ -45,6 +50,34 @@
       "background": "#211819",
       "opacity": 0,
       "radius": 0
+    },
+    "bubble": {
+      "accent": "#aa356e",
+      "text": "#411c3c",
+      "background": "#ffe6f4",
+      "opacity": 97,
+      "radius": 22
+    },
+    "terminal": {
+      "accent": "#80ffa8",
+      "text": "#caffde",
+      "background": "#071a11",
+      "opacity": 94,
+      "radius": 3
+    },
+    "sunset": {
+      "accent": "#ffb46f",
+      "text": "#fff7f2",
+      "background": "#692747",
+      "opacity": 93,
+      "radius": 12
+    },
+    "ice": {
+      "accent": "#216ca2",
+      "text": "#162f4b",
+      "background": "#edf8ff",
+      "opacity": 94,
+      "radius": 14
     }
   }
 }
