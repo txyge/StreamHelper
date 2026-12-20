@@ -1,5 +1,6 @@
 function time(seconds) {
-  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+  const wholeSeconds = Math.max(0, Math.floor(seconds));
+  return [Math.floor(wholeSeconds / 3600), Math.floor(wholeSeconds / 60) % 60, wholeSeconds % 60]
     .map(value => String(value).padStart(2, "0")).join(":");
 }
 

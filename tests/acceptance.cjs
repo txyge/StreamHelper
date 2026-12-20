@@ -185,6 +185,14 @@ const {pathToFileURL} = require("node:url");
     const live = await (await post("", {title:"Сейчас"})).json();
     assert.equal((await post("/" + live.id + "/delete")).status(), 409);
     await page.reload();
+    await page.getByRole("heading", {name:"Сейчас", exact:true}).waitFor();
+    const clock = page.locator("#duration-value");
+    const reading = await clock.innerText();
+    assert.match(reading, /^\d{2}:\d{2}:\d{2}$/);
+    await page.waitForFunction(previous => {
+      const reading = document.getElementById("duration-value").textContent;
+      return reading !== previous && /^\d{2}:\d{2}:\d{2}$/.test(reading);
+    }, reading);
     page.once("dialog", dialog => dialog.accept());
     await page.locator("#clear-history").click();
     await page.locator("#clear-history").waitFor({state:"hidden"});

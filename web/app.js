@@ -144,8 +144,8 @@ function date(seconds) {
 
 function tick() {
   if (current && current.session.ended === null) {
-    const elapsed = Math.floor(Date.now() / 1000) - current.session.started;
-    byId("duration-value").textContent = time(Math.max(0, elapsed));
+    const elapsed = Date.now() / 1000 - current.session.started;
+    byId("duration-value").textContent = time(elapsed);
   }
 }
 setInterval(tick, 1000);
