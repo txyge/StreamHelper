@@ -12,42 +12,25 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          architecture: x64
-      - name: Install build dependencies
-        run: python -m pip install PyInstaller -r requirements-twitch.txt
-      - name: Test and build
+      - name: Test and build Rust desktop app
         run: |
-          python -m unittest discover
+          cargo test --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./build-exe.ps1
-      - name: Check packaged application
+      - name: Check native window
         run: |
           $data = Join-Path $env:RUNNER_TEMP 'streamhelper-smoke'
-          $process = Start-Process ./dist/StreamHelper.exe -ArgumentList ('--no-browser --port 18768 --data "{0}"' -f $data) -PassThru
-          $base = 'http://127.0.0.1:18768'
+          $process = Start-Process ./dist/StreamHelper.exe -ArgumentList ('--port 18768 --data "{0}"' -f $data) -PassThru
           try {
-            $ready = $false
             for ($attempt = 0; $attempt -lt 30; $attempt++) {
-              try {
-                $page = Invoke-WebRequest "$base/welcome" -TimeoutSec 2
-                if ($page.Content -match 'OBS Studio 33\.0\.3') { $ready = $true; break }
-              } catch {
-                if ($process.HasExited) { throw 'Packaged application exited before startup.' }
-              }
+              $process.Refresh()
+              if ($process.HasExited) { throw 'Application exited during startup' }
+              if ($process.MainWindowHandle -ne 0 -and $process.Responding) { break }
               Start-Sleep -Seconds 1
             }
-            if (-not $ready) { throw 'Packaged application did not serve the welcome page.' }
-            foreach ($image in Get-ChildItem web/obs/*.png) {
-              $response = Invoke-WebRequest "$base/obs/$($image.Name)" -TimeoutSec 5
-              if ($response.Headers['Content-Type'] -notcontains 'image/png') {
-                throw "Packaged screenshot did not load: $($image.Name)"
-              }
-            }
+            if ($attempt -eq 30) { throw 'Native window unavailable' }
           } finally {
-            if (-not $process.HasExited) { taskkill /PID $process.Id /T /F }
+            if (-not $process.HasExited) { $process.Kill() }
           }
       - name: Package source and Windows executable
         run: |
@@ -62,7 +45,7 @@ jobs:
           @'
           Скачайте **StreamHelper.exe** для Windows x64 и запустите его двойным щелчком. В **StreamHelper.zip** лежат тот же EXE и исходный код.
 
-          - На стартовой странице можно открыть панель или пройти 10 шагов обучения OBS и Twitch.
+          - В отдельном окне приложения на Rust можно открыть панель или пройти 10 шагов обучения OBS и Twitch.
           - В обучении используются скриншоты OBS Studio 33.0.3 с русским интерфейсом.
           - В истории можно удалить выбранный завершённый эфир или очистить все завершённые эфиры.
           - Кнопка обучения расположена над выбором темы в левом нижнем углу панели.

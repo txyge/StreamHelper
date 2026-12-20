@@ -1,0 +1,50 @@
+{
+  "defaults": {
+    "accent": "#d095ff",
+    "text": "#fbf2ff",
+    "background": "#1b102d",
+    "opacity": 20,
+    "radius": 10,
+    "style": "crystal",
+    "font": "default",
+    "size": 18,
+    "limit": 8,
+    "ttl": 0,
+    "align": "left",
+    "nickColors": true,
+    "badges": true,
+    "emotes": true,
+    "timestamps": false,
+    "url": "ws://127.0.0.1:8080/"
+  },
+  "presets": {
+    "crystal": {
+      "accent": "#d095ff",
+      "text": "#fbf2ff",
+      "background": "#1b102d",
+      "opacity": 20,
+      "radius": 10
+    },
+    "card": {
+      "accent": "#c4a0ff",
+      "text": "#faf4ff",
+      "background": "#231833",
+      "opacity": 88,
+      "radius": 11
+    },
+    "neon": {
+      "accent": "#69efcf",
+      "text": "#ecfff8",
+      "background": "#09231f",
+      "opacity": 83,
+      "radius": 7
+    },
+    "caption": {
+      "accent": "#ffd592",
+      "text": "#fff9ee",
+      "background": "#211819",
+      "opacity": 0,
+      "radius": 0
+    }
+  }
+}
