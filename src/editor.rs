@@ -127,16 +127,7 @@ impl Panel {
                             let c = r.left_center() + vec2(17., 0.);
                             match key {
                                 "crystal" => {
-                                    p.add(Shape::convex_polygon(
-                                        vec![
-                                            c - vec2(0., 10.),
-                                            c + vec2(7., 0.),
-                                            c + vec2(0., 10.),
-                                            c - vec2(7., 0.),
-                                        ],
-                                        accent,
-                                        Stroke::NONE,
-                                    ));
+                                    crystal_gem(p, c, vec2(17., 22.), accent);
                                 }
                                 "terminal" | "caption" => {
                                     p.text(
@@ -404,10 +395,12 @@ impl Panel {
                                 Some(line.received)
                             };
                             let galley = message_layout(ui, cfg, line, max_width);
-                            let (rect, _) = ui.allocate_exact_size(
-                                galley.size() + vec2(30., 15.),
-                                Sense::hover(),
-                            );
+                            let style = text(&cfg["style"]);
+                            let mut size = galley.size() + vec2(message_padding(style), 15.);
+                            if style == "crystal" {
+                                size.y = size.y.max(42.);
+                            }
+                            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
                             if !next.is_empty() && rect.top() < area.top() - 1. {
                                 break;
                             }
@@ -468,7 +461,7 @@ fn message_layout(ui: &Ui, cfg: &Value, line: &ChatLine, width: f32) -> std::syn
         };
     let nick = &line.nick;
     let mut job = egui::text::LayoutJob::default();
-    job.wrap.max_width = (width - 32.).max(40.);
+    job.wrap.max_width = (width - message_padding(style)).max(35.);
     let prefix = match style {
         "terminal" => "> ",
         "ice" => "● ",
@@ -530,7 +523,7 @@ fn paint_message(
     if style == "bubble" {
         if right { radius.se = 3 } else { radius.sw = 3 }
     }
-    if style != "caption" {
+    if !matches!(style, "caption" | "crystal") {
         p.rect_filled(
             rect,
             radius,
@@ -564,19 +557,8 @@ fn paint_message(
             );
         }
         "crystal" => {
-            let c = rect.left_top() + vec2(8., 16.);
-            offset.x = 20.;
-            p.add(Shape::convex_polygon(
-                vec![
-                    c - vec2(0., 8.),
-                    c + vec2(6., 0.),
-                    c + vec2(0., 8.),
-                    c - vec2(6., 0.),
-                ],
-                accent,
-                Stroke::NONE,
-            ));
-            p.hline(rect.x_range(), rect.top(), Stroke::new(1., accent));
+            crystal_plate(&p, rect, cfg, accent, motion.scale);
+            offset.x = 45.;
         }
         _ => {}
     }
@@ -590,6 +572,146 @@ fn paint_message(
         ));
     }
     p.add(shape);
+}
+
+fn message_padding(style: &str) -> f32 {
+    if style == "crystal" { 60. } else { 30. }
+}
+
+fn crystal_gem(p: &Painter, center: Pos2, size: Vec2, accent: Color32) {
+    let pt = |x: f32, y: f32| center + size * vec2(x - 0.5, y - 0.5);
+    let top = pt(0.49, 0.01);
+    let upper_right = pt(0.84, 0.23);
+    let lower_right = pt(0.93, 0.59);
+    let foot = pt(0.64, 0.91);
+    let tip = pt(0.41, 0.99);
+    let lower_left = pt(0.09, 0.66);
+    let upper_left = pt(0.15, 0.28);
+    let shoulder = pt(0.72, 0.34);
+    let base = pt(0.62, 0.66);
+    let left = pt(0.29, 0.56);
+    let crown = pt(0.34, 0.26);
+    let white = rgb(255, 244, 255);
+    let pale = accent.lerp_to_gamma(white, 0.72);
+    let violet = accent.lerp_to_gamma(rgb(56, 24, 110), 0.66);
+    let dark = accent.lerp_to_gamma(rgb(37, 18, 79), 0.82);
+    let faces = [
+        ([top, upper_right, shoulder, crown], pale),
+        ([upper_right, lower_right, base, shoulder], violet),
+        ([lower_right, foot, tip, base], dark),
+        (
+            [tip, lower_left, left, base],
+            violet.lerp_to_gamma(accent, 0.24),
+        ),
+        ([lower_left, upper_left, crown, left], dark),
+        (
+            [upper_left, top, crown, left],
+            accent.lerp_to_gamma(white, 0.33),
+        ),
+        (
+            [crown, shoulder, base, left],
+            accent.lerp_to_gamma(white, 0.2),
+        ),
+    ];
+    let mut halo = Mesh::default();
+    let size_glow = size * 0.73;
+    halo.colored_vertex(center, accent.gamma_multiply(0.25));
+    for n in 0..16 {
+        halo.colored_vertex(
+            center + Vec2::angled(n as f32 * std::f32::consts::TAU / 16.) * size_glow,
+            Color32::TRANSPARENT,
+        );
+        halo.add_triangle(0, n + 1, (n + 1) % 16 + 1);
+    }
+    p.add(Shape::mesh(halo));
+    for (points, color) in faces {
+        p.add(Shape::convex_polygon(points.into(), color, Stroke::NONE));
+    }
+    p.line_segment([top, crown], Stroke::new(1.05, white));
+    p.line_segment([crown, left], Stroke::new(0.75, pale));
+    p.line_segment([shoulder, base], Stroke::new(0.65, pale));
+    p.line_segment([base, tip], Stroke::new(0.55, pale));
+    let star = pt(0.19, 0.18);
+    p.line_segment(
+        [
+            star - vec2(size.x * 0.11, 0.),
+            star + vec2(size.x * 0.11, 0.),
+        ],
+        Stroke::new(0.75, white),
+    );
+    p.line_segment(
+        [
+            star - vec2(0., size.y * 0.13),
+            star + vec2(0., size.y * 0.13),
+        ],
+        Stroke::new(0.9, white),
+    );
+}
+
+fn crystal_plate(p: &Painter, rect: Rect, cfg: &Value, accent: Color32, scale: f32) {
+    let plate = Rect::from_min_max(rect.min + vec2(17. * scale, 0.), rect.max);
+    let cut = (cfg["radius"].as_f64().unwrap_or(10.) as f32 * scale).min(plate.height() * 0.28);
+    let a = plate.left_top() + vec2(cut, 0.);
+    let b = plate.right_top() - vec2(cut, 0.);
+    let c = plate.right_top() + vec2(0., cut);
+    let d = plate.right_bottom() - vec2(0., cut);
+    let e = plate.right_bottom() - vec2(cut, 0.);
+    let f = plate.left_bottom() + vec2(cut, 0.);
+    let g = plate.left_bottom() - vec2(0., cut);
+    let h = plate.left_top() + vec2(0., cut);
+    let opacity = cfg["opacity"].as_f64().unwrap_or(20.) as f32 / 100.;
+    let base = color(&cfg["background"]);
+    let mut mesh = Mesh::default();
+    for (pos, weight) in [
+        (a, 1.),
+        (b, 0.66),
+        (c, 0.66),
+        (d, 0.69),
+        (e, 0.69),
+        (f, 1.),
+        (g, 1.),
+        (h, 1.),
+    ] {
+        mesh.colored_vertex(pos, base.gamma_multiply(opacity * weight));
+    }
+    for i in 1..7 {
+        mesh.add_triangle(0, i, i + 1);
+    }
+    p.add(Shape::mesh(mesh));
+    let ridge = plate.right_center() - vec2((39. * scale).min(plate.width() * 0.4), 3. * scale);
+    p.add(Shape::convex_polygon(
+        vec![b, c, d, e, ridge],
+        accent.gamma_multiply(0.18),
+        Stroke::NONE,
+    ));
+    p.add(Shape::convex_polygon(
+        vec![b, ridge, e],
+        accent
+            .lerp_to_gamma(Color32::WHITE, 0.58)
+            .gamma_multiply(0.1),
+        Stroke::NONE,
+    ));
+    p.line_segment([b, ridge], Stroke::new(0.75, accent.gamma_multiply(0.36)));
+    p.line_segment([ridge, e], Stroke::new(0.75, accent.gamma_multiply(0.26)));
+    p.add(Shape::closed_line(
+        vec![a, b, c, d, e, f, g, h],
+        Stroke::new(0.7, accent.gamma_multiply(0.42)),
+    ));
+    p.line_segment(
+        [a, a + (b - a) * 0.43],
+        Stroke::new(
+            1.1,
+            accent
+                .lerp_to_gamma(Color32::WHITE, 0.6)
+                .gamma_multiply(0.66),
+        ),
+    );
+    crystal_gem(
+        p,
+        rect.left_top() + vec2(20., 20.) * scale,
+        vec2(30., 38.) * scale,
+        accent,
+    );
 }
 
 struct Arrival {
