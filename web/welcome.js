@@ -162,9 +162,17 @@ function expandScreenshot() {
 element("zoom").onclick = expandScreenshot;
 element("expand").onclick = expandScreenshot;
 
+const picker = element("step-picker");
+steps.slice(1).forEach((step, index) => {
+  picker.add(new Option((index + 1) + ". " + step.title, String(index + 1)));
+});
+picker.addEventListener("change", () => { location.hash = picker.value; });
+
 function showStep() {
   const requested = Number(location.hash.slice(1));
   const index = Number.isInteger(requested) && steps[requested] ? requested : 0;
+  picker.hidden = index === 0;
+  picker.value = String(index);
   const step = steps[index];
   const heading = document.querySelector("h1");
   const total = steps.length - 1;

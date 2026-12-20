@@ -6,6 +6,14 @@ const popoutMode = Object.hasOwn(panelMode, requestedPanel) ? requestedPanel : n
 const requestedSession = query.get("session");
 let selected = popoutMode && /^[0-9]+$/.test(requestedSession) ? requestedSession : null;
 
+const menu = byId("menu-toggle");
+menu.addEventListener("click", () => {
+  menu.ariaExpanded = String(menu.ariaExpanded !== "true");
+});
+byId("sections").addEventListener("click", event => {
+  if (event.target.closest("a")) menu.ariaExpanded = "false";
+});
+
 if (popoutMode) {
   document.body.dataset.panel = popoutMode;
   byId("page-title").textContent = panelMode[popoutMode];
@@ -88,6 +96,17 @@ function list(id, items, render, empty) {
   }
 }
 
+// Decorative equalizer, independent of any audio input.
+const wave = document.querySelector(".wave");
+for (let i = 0; i < 53; i++) {
+  const bar = document.createElement("i");
+  const envelope = Math.sin(i * Math.PI / 52);
+  const height = 6 + 92 * envelope * Math.abs(Math.sin(i * .31) * Math.cos(i * .77));
+  bar.style.height = height + "%";
+  bar.style.animationDelay = -i * .17 + "s";
+  wave.append(bar);
+}
+
 let refreshVersion = 0;
 async function refresh(preferred = selected) {
   const version = ++refreshVersion;
@@ -99,10 +118,11 @@ async function refresh(preferred = selected) {
   const snapshot = JSON.stringify(sessions);
   if (snapshot !== sessionOptions) {
     select.replaceChildren(option("", "Выберите эфир"), ...sessions.map(item =>
-      option(String(item.id), item.title + (item.ended === null ? " · в эфире" : " · завершён"))
+      option(String(item.id), item.title + (item.ended === null ? " · в эфире" : " · " + date(item.started)))
     ));
     sessionOptions = snapshot;
   }
+  select.closest(".picker").hidden = !sessions.length;
   const activeSession = sessions.find(item => item.ended === null);
   byId("start").hidden = Boolean(activeSession);
   const latest = activeSession || sessions[0];
@@ -122,16 +142,28 @@ function date(seconds) {
   return new Date(seconds * 1000).toLocaleString("ru-RU");
 }
 
+function tick() {
+  if (current && current.session.ended === null) {
+    const elapsed = Math.floor(Date.now() / 1000) - current.session.started;
+    byId("duration-value").textContent = time(Math.max(0, elapsed));
+  }
+}
+setInterval(tick, 1000);
+
 function render() {
+  byId("stream-heading").textContent = current ? current.session.title :
+    (byId("start").hidden ? "Выберите эфир" : "Новая сессия");
   byId("session").hidden = !current;
   byId("summary").hidden = !current;
   byId("chat").hidden = !current;
   byId("duration").hidden = !current;
+  byId("session-state").hidden = !current;
   byId("session-state").classList.toggle("live", Boolean(current && current.session.ended === null));
   byId("session-state").textContent = current
     ? (current.session.ended === null ? "В эфире" : "Эфир завершён")
     : "Сессия не выбрана";
   for (const link of document.querySelectorAll("[data-session-link]")) link.hidden = !current;
+  highlightSection();
   for (const link of document.querySelectorAll("[data-popout]")) {
     if (current) link.href = "/?panel=" + link.dataset.popout + "&session=" + current.session.id;
   }
@@ -142,19 +174,29 @@ function render() {
   renderChat();
   const {session, duration, marks} = current;
   const live = session.ended === null;
-  byId("session-info").textContent = session.title + " · Начало " + date(session.started)
+  byId("session-info").textContent = "Начало " + date(session.started)
     + (live ? "" : " · Завершение " + date(session.ended));
   byId("finish").hidden = !live;
   byId("mark").hidden = !live;
   byId("duration-label").textContent = live ? "От начала эфира" : "Длительность";
-  byId("duration-value").textContent = time(duration);
+  if (live) tick();
+  else byId("duration-value").textContent = time(duration);
   byId("mark-count").textContent = marks.length;
   byId("mark-count").hidden = !marks.length;
   const unanswered = current.questions.filter(question => !question.answered).length;
   byId("question-count").textContent = "Новых: " + unanswered;
   byId("question-count").hidden = !unanswered;
   list("marks", marks, (row, item) => {
-    row.textContent = time(item.seconds) + " · " + item.label + (item.note ? " · " + item.note : "");
+    const timestamp = document.createElement("time");
+    timestamp.textContent = time(item.seconds);
+    const description = document.createElement("span");
+    description.textContent = item.label;
+    if (item.note) {
+      const note = document.createElement("small");
+      note.textContent = item.note;
+      description.append(note);
+    }
+    row.append(timestamp, description);
   }, "Отметок пока нет.");
 }
 
@@ -189,12 +231,15 @@ function itemButton(row, label, name, id) {
 }
 
 
-function renderChat() {
+byId("pending-only").addEventListener("change", renderChat);
 
-  const snapshot = JSON.stringify([current.session.id, current.questions]);
+function renderChat() {
+  if (!current) return;
+  const pendingOnly = byId("pending-only").checked;
+  const snapshot = JSON.stringify([current.session.id, current.questions, pendingOnly]);
   if (snapshot === questionSnapshot) return;
   questionSnapshot = snapshot;
-  const questions = [...current.questions].sort((a, b) => Number(a.answered) - Number(b.answered));
+  const questions = current.questions.filter(item => !pendingOnly || !item.answered).sort((a, b) => Number(a.answered) - Number(b.answered));
   list("questions", questions, (row, item) => {
     row.className = "question-card";
     const meta = document.createElement("div");
@@ -210,7 +255,7 @@ function renderChat() {
     text.textContent = item.body;
     row.append(meta, text);
     if (!item.answered) itemButton(row, "Отметить отвеченным", "answer", item.id);
-  }, "Вопросов пока нет.");
+  }, pendingOnly ? "Вопросов без ответа нет." : "Вопросы из чата появятся здесь по команде !вопрос.");
 }
 
 async function removeHistory(session) {
@@ -224,3 +269,14 @@ async function removeHistory(session) {
 }
 byId("delete-session").addEventListener("click", run(() => removeHistory(current.session)));
 byId("clear-history").addEventListener("click", run(() => removeHistory(null)));
+
+function highlightSection() {
+  const links = document.querySelectorAll('.rail nav a[href^="#"]');
+  const currentLink = Array.from(links).find(link => !link.hidden && link.hash === location.hash);
+  for (const link of links) {
+    if (link === (currentLink || links[0])) link.setAttribute("aria-current", "location");
+    else link.removeAttribute("aria-current");
+  }
+}
+window.addEventListener("hashchange", highlightSection);
+highlightSection();

@@ -14,6 +14,8 @@ def fake_donation_api(path, token=None, form=None):
         return {"access_token":"fixture"}
     if path == "/api/v1/user/oauth":
         return {"data":{"name":"Тестовый стример"}}
+    if path == "/api/v1/alerts/donations?page=1":
+        return {"data": []}
     raise AssertionError(path)
 
 

@@ -4,10 +4,10 @@
   function setTheme(value) {
     const theme = ["light", "dark"].includes(value) ? value : "system";
     document.documentElement.dataset.theme = theme;
-    themeControl.value = theme;
+    if (themeControl) themeControl.value = theme;
   }
   try { setTheme(localStorage.getItem(themeKey)); } catch { setTheme("system"); }
-  themeControl.addEventListener("change", () => {
+  themeControl?.addEventListener("change", () => {
     setTheme(themeControl.value);
     try { localStorage.setItem(themeKey, themeControl.value); } catch { /* Private storage is unavailable. */ }
   });
