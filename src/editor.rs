@@ -87,7 +87,9 @@ impl Panel {
     }
     pub fn controls(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            for (idx, name) in ["Стиль", "Текст", "Показ", "OBS"].iter().enumerate()
+            for (idx, name) in ["Стиль", "Текст", "Показ", "Анимации", "OBS"]
+                .iter()
+                .enumerate()
             {
                 ui.selectable_value(&mut self.chat_tab, idx, *name);
             }
@@ -232,6 +234,17 @@ impl Panel {
                 }
             }
             2 => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.selectable_value(&mut cfg["align"], json!("left"), "Слева");
+                    ui.selectable_value(&mut cfg["align"], json!("right"), "Справа");
+                });
+                slider(ui, cfg, "width", "Ширина, %", 45, 100);
+                slider(ui, cfg, "gap", "Интервал, px", 0, 32);
+                slider(ui, cfg, "limit", "Сообщений", 1, 40);
+                slider(ui, cfg, "ttl", "Скрыть через, с", 0, 300);
+                ui.label("При 0 с сообщения остаются до вытеснения новыми.");
+            }
+            3 => {
                 let previous = cfg["motion"].clone();
                 choices(
                     ui,
@@ -252,15 +265,34 @@ impl Panel {
                     self.demo_arrival = Some(now());
                     ui.ctx().request_repaint();
                 }
-                ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(&mut cfg["align"], json!("left"), "Слева");
-                    ui.selectable_value(&mut cfg["align"], json!("right"), "Справа");
-                });
-                slider(ui, cfg, "width", "Ширина, %", 45, 100);
-                slider(ui, cfg, "gap", "Интервал, px", 0, 32);
-                slider(ui, cfg, "limit", "Сообщений", 1, 40);
-                slider(ui, cfg, "ttl", "Скрыть через, с", 0, 300);
-                ui.label("При 0 с сообщения остаются до вытеснения новыми.");
+                slider(ui, cfg, "enterMs", "Вход, мс", 0, 2000);
+                ui.label("0 мс — скорость по стилю");
+                slider(ui, cfg, "shiftMs", "Сдвиг чата, мс", 0, 2000);
+                choices(
+                    ui,
+                    cfg,
+                    "exitMotion",
+                    "Уход",
+                    &[
+                        ("up", "Вверх с затуханием"),
+                        ("fade", "Затухание"),
+                        ("shrink", "Сжатие"),
+                        ("none", "Сразу"),
+                    ],
+                );
+                slider(ui, cfg, "exitMs", "Уход, мс", 0, 2000);
+                slider(ui, cfg, "motionDistance", "Расстояние, px", 6, 120);
+                choices(
+                    ui,
+                    cfg,
+                    "easing",
+                    "Плавность",
+                    &[
+                        ("out", "С замедлением"),
+                        ("soft", "Мягкая"),
+                        ("linear", "Равномерная"),
+                    ],
+                );
             }
             _ => {
                 ui.label(bold("WebSocket оверлея", 17.));
@@ -293,6 +325,8 @@ impl Panel {
             ui.label(&self.bot);
         }
         let cfg = &self.settings;
+        let mut next = Vec::new();
+        let timestamp = now();
         let base = [rgb(22, 25, 42), rgb(222, 228, 238), rgb(44, 63, 69)][self.stage];
         Frame::new()
             .fill(base)
@@ -369,13 +403,26 @@ impl Panel {
                             } else {
                                 Some(line.received)
                             };
-                            message(ui, cfg, line, max_width, start);
-                            if ui.cursor().bottom() < area.top() {
+                            let galley = message_layout(ui, cfg, line, max_width);
+                            let (rect, _) = ui.allocate_exact_size(
+                                galley.size() + vec2(30., 15.),
+                                Sense::hover(),
+                            );
+                            if !next.is_empty() && rect.top() < area.top() - 1. {
                                 break;
                             }
+                            let key = if self.demo {
+                                i
+                            } else {
+                                self.chat_count - self.chat.len() + i
+                            };
+                            next.push((key, rect, galley, start));
                         }
                     },
                 );
+                let painter = ui.painter().with_clip_rect(area);
+                self.preview_motion
+                    .paint(ui.ctx(), &painter, cfg, self.demo, timestamp, next);
             });
         ui.horizontal_wrapped(|ui| {
             for (idx, label) in ["Тёмный", "Светлый", "Сетка"].iter().enumerate()
@@ -394,15 +441,16 @@ impl Panel {
                 if self.demo {
                     self.samples = 0;
                     self.demo_arrival = None;
+                    self.preview_motion = PreviewMotion::default();
                 } else {
                     self.chat.clear();
                 }
             }
         });
-        ui.label("Нажмите «+ Сообщение», чтобы увидеть появление. Шрифты могут отличаться в OBS.");
+        ui.label("Добавьте несколько сообщений, чтобы проверить сдвиг и уход.");
     }
 }
-fn message(ui: &mut Ui, cfg: &Value, line: &ChatLine, width: f32, start: Option<f64>) {
+fn message_layout(ui: &Ui, cfg: &Value, line: &ChatLine, width: f32) -> std::sync::Arc<Galley> {
     let style = text(&cfg["style"]);
     let accent = color(&cfg["accent"]);
     let size = cfg["size"].as_f64().unwrap_or(18.) as f32;
@@ -461,19 +509,21 @@ fn message(ui: &mut Ui, cfg: &Value, line: &ChatLine, width: f32, start: Option<
         0.,
         TextFormat::simple(FontId::new(size, family), color(&cfg["text"])),
     );
-    let galley = ui.fonts(|f| f.layout_job(job));
-    let (layout_rect, _) = ui.allocate_exact_size(galley.size() + vec2(30., 15.), Sense::hover());
-    let motion = arrival(
-        text(&cfg["motion"]),
-        style,
-        start.map_or(f64::INFINITY, |t| now() - t),
-    );
-    if motion.active {
-        ui.ctx().request_repaint();
-    }
+    ui.fonts(|f| f.layout_job(job))
+}
+
+fn paint_message(
+    p: &Painter,
+    cfg: &Value,
+    galley: std::sync::Arc<Galley>,
+    layout_rect: Rect,
+    motion: Arrival,
+) {
+    let style = text(&cfg["style"]);
+    let accent = color(&cfg["accent"]);
     let rect = Rect::from_center_size(layout_rect.center(), layout_rect.size() * motion.scale)
         .translate(motion.shift);
-    let mut p = ui.painter().clone();
+    let mut p = p.clone();
     p.multiply_opacity(motion.opacity);
     let mut radius = CornerRadius::same(cfg["radius"].as_u64().unwrap_or(10) as u8);
     let right = cfg["align"] == "right";
@@ -548,38 +598,157 @@ struct Arrival {
     shift: Vec2,
     active: bool,
 }
-fn arrival(mode: &str, style: &str, age: f64) -> Arrival {
+fn duration(cfg: &Value, key: &str) -> f64 {
+    cfg[key].as_f64().unwrap_or_default().clamp(0., 2000.) / 1000.
+}
+fn progress(cfg: &Value, age: f64, seconds: f64) -> f32 {
+    if seconds <= 0. {
+        return 1.;
+    }
+    let t = (age / seconds).clamp(0., 1.) as f32;
+    match text(&cfg["easing"]) {
+        "linear" => t,
+        "soft" => t * t * (3. - 2. * t),
+        _ => 1. - (1. - t).powi(3),
+    }
+}
+fn arrival(cfg: &Value, age: f64) -> Arrival {
+    let mode = text(&cfg["motion"]);
+    let crystal = cfg["style"] == "crystal";
     let seconds = match mode {
         "none" => 0.,
+        _ if duration(cfg, "enterMs") > 0. => duration(cfg, "enterMs"),
         "slide" => 0.32,
         "fade" => 0.38,
         "pop" => 0.30,
-        _ if style == "crystal" => 0.55,
+        _ if crystal => 0.49,
         _ => 0.20,
     };
-    if age >= seconds || seconds == 0. {
-        return Arrival {
-            opacity: 1.,
-            scale: 1.,
-            shift: Vec2::ZERO,
-            active: false,
-        };
-    }
-    let remaining = (1. - (age / seconds).clamp(0., 1.) as f32).powi(3);
+    let t = progress(cfg, age, seconds);
+    let r = 1. - t;
+    let d = cfg["motionDistance"].as_f64().unwrap_or(36.) as f32;
     let (shift, scale) = match mode {
-        "slide" => (vec2(-36. * remaining, 0.), 1.),
+        "slide" => (vec2(-d * r, 0.), 1.),
         "fade" => (Vec2::ZERO, 1.),
-        "pop" => (Vec2::ZERO, 1. - 0.2 * remaining),
-        _ if style == "crystal" => (vec2(0., 40. * remaining), 1. - 0.1 * remaining),
-        _ => (vec2(0., 6. * remaining), 1.),
+        "pop" => (Vec2::ZERO, 1. - 0.2 * r),
+        _ if crystal => (vec2(0., (d + 4.) * r), 1. - 0.1 * r),
+        _ => (vec2(0., 6. * r), 1.),
     };
     Arrival {
-        opacity: 1. - remaining,
+        opacity: t,
         scale,
         shift,
-        active: true,
+        active: t < 1.,
     }
 }
+
+type LayoutRow = (usize, Rect, std::sync::Arc<Galley>, Option<f64>);
+struct PreviewRow {
+    key: usize,
+    target: Rect,
+    origin: Vec2,
+    moved: f64,
+    visible: Rect,
+    galley: std::sync::Arc<Galley>,
+}
+#[derive(Default)]
+pub struct PreviewMotion {
+    demo: bool,
+    rows: Vec<PreviewRow>,
+    leaving: Vec<(Rect, std::sync::Arc<Galley>, f64)>,
+}
+impl PreviewMotion {
+    fn paint(
+        &mut self,
+        ctx: &Context,
+        p: &Painter,
+        cfg: &Value,
+        demo: bool,
+        t: f64,
+        next: Vec<LayoutRow>,
+    ) {
+        if self.demo != demo {
+            *self = Self {
+                demo,
+                ..Default::default()
+            };
+        }
+        let exit = duration(cfg, "exitMs");
+        let exit_mode = text(&cfg["exitMotion"]);
+        if exit_mode != "none" && exit > 0. {
+            for row in &self.rows {
+                if !next.iter().any(|(key, ..)| *key == row.key)
+                    && row.visible.intersects(p.clip_rect())
+                {
+                    self.leaving.push((row.visible, row.galley.clone(), t));
+                }
+            }
+        }
+        self.leaving
+            .retain(|(_, _, start)| exit_mode != "none" && t - start < exit);
+        if self.leaving.len() > 40 {
+            self.leaving.drain(..self.leaving.len() - 40);
+        }
+        let mut active = !self.leaving.is_empty();
+        for (rect, galley, start) in &self.leaving {
+            let q = progress(cfg, t - start, exit);
+            let d = cfg["motionDistance"].as_f64().unwrap_or(36.) as f32;
+            let motion = Arrival {
+                opacity: 1. - q,
+                scale: if exit_mode == "shrink" {
+                    1. - 0.32 * q
+                } else {
+                    1.
+                },
+                shift: vec2(
+                    0.,
+                    match exit_mode {
+                        "up" => -d * q,
+                        "shrink" => -14. * q,
+                        _ => 0.,
+                    },
+                ),
+                active: true,
+            };
+            paint_message(p, cfg, galley.clone(), *rect, motion);
+        }
+        let mut updated = Vec::with_capacity(next.len());
+        for (key, target, galley, start) in next {
+            let mut motion = arrival(cfg, start.map_or(f64::INFINITY, |s| t - s));
+            let (origin, moved) = if let Some(row) = self.rows.iter().find(|r| r.key == key) {
+                if row.target.min.distance(target.min) > 0.5 {
+                    (row.visible.min - target.min, t)
+                } else {
+                    (row.origin, row.moved)
+                }
+            } else {
+                (Vec2::ZERO, t)
+            };
+            let shift = origin * (1. - progress(cfg, t - moved, duration(cfg, "shiftMs")));
+            // A reflow starts at the last painted position, including an interrupted entrance.
+            let relocating = shift.length_sq() > 0.01;
+            if relocating {
+                motion.shift = shift;
+            }
+            let visible = target.translate(motion.shift);
+            active |= relocating || motion.active;
+            paint_message(p, cfg, galley.clone(), target, motion);
+            updated.push(PreviewRow {
+                key,
+                target,
+                origin,
+                moved,
+                visible,
+                galley,
+            });
+        }
+        self.rows = updated;
+        if active {
+            ctx.request_repaint();
+        }
+    }
+}
+
 fn rune_text(body: &str) -> String {
     const RUS: &str = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя";
     const LAT: &str = "abcdefghijklmnopqrstuvwxyz";
@@ -606,12 +775,14 @@ mod tests {
     use super::*;
     #[test]
     fn arrival_matches_selected_effect() {
-        assert!(!arrival("none", "crystal", 0.).active);
-        assert!(arrival("slide", "card", 0.1).shift.x < 0.);
-        assert_eq!(arrival("fade", "card", 0.1).shift, Vec2::ZERO);
-        assert!(arrival("fade", "card", 0.1).opacity < 1.);
-        assert!(arrival("pop", "card", 0.1).scale < 1.);
-        assert!(!arrival("pop", "card", 1.).active);
-        assert!(arrival("auto", "crystal", 0.1).shift.y > 0.);
+        let cfg = |motion| json!({"motion":motion,"style":"crystal"});
+        assert!(!arrival(&cfg("none"), 0.).active);
+        assert!(arrival(&cfg("slide"), 0.1).shift.x < 0.);
+        assert_eq!(arrival(&cfg("fade"), 0.1).shift, Vec2::ZERO);
+        assert!(arrival(&cfg("fade"), 0.1).opacity < 1.);
+        assert!(arrival(&cfg("pop"), 0.1).scale < 1.);
+        assert!(!arrival(&cfg("pop"), 1.).active);
+        assert!(arrival(&cfg("auto"), 0.1).shift.y > 0.);
+        assert!(arrival(&json!({"motion":"pop","enterMs":1500}), 1.).active);
     }
 }

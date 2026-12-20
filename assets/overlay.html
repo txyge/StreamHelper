@@ -9,7 +9,7 @@
     src: local("Segoe Script"), local("Gabriola");
     unicode-range: U+0400-052F, U+1C80-1C8F, U+2DE0-2DFF, U+A640-A69F;
   }
-  .chat-stream { box-sizing: border-box; display: flex; flex-direction: column; justify-content: end; align-items: flex-start; gap: .45em; overflow: hidden; width: 100%; height: 100%; padding: 20px; color: var(--chat-text); font: 500 var(--chat-size)/1.4 "Segoe UI", Arial, sans-serif; }
+  .chat-stream { position: relative; box-sizing: border-box; display: flex; flex-direction: column; justify-content: end; align-items: flex-start; gap: .45em; overflow: hidden; width: 100%; height: 100%; padding: 20px; color: var(--chat-text); font: 500 var(--chat-size)/1.4 "Segoe UI", Arial, sans-serif; }
   .chat-stream[data-font=rubik] { --chat-message-font: "Rubik", "Trebuchet MS", sans-serif; }
   .chat-stream[data-font=trebuchet] { --chat-message-font: "Trebuchet MS", Candara, sans-serif; }
   .chat-stream[data-font=bahnschrift] { --chat-message-font: "Bahnschrift", "Arial Narrow", sans-serif; }
@@ -21,14 +21,14 @@
   .chat-stream[data-font=italic] { --chat-message-font: "Chat Cyrillic Italic", "Segoe UI", "Cambria Math", sans-serif; }
   .chat-stream[data-font=script] { --chat-message-font: "Chat Cyrillic Script", "Segoe UI", "Cambria Math", sans-serif; }
   .chat-stream[data-align=right] { align-items: flex-end; }
-  .chat-message { box-sizing: border-box; flex: none; width: fit-content; max-width: 100%; padding: .48em .73em; border-radius: var(--chat-radius); overflow-wrap: anywhere; white-space: pre-wrap; background: var(--chat-background); border-left: 3px solid var(--chat-accent); animation: chat-in .2s ease-out both; }
+  .chat-message { box-sizing: border-box; flex: none; width: fit-content; max-width: 100%; padding: .48em .73em; border-radius: var(--chat-radius); overflow-wrap: anywhere; white-space: pre-wrap; background: var(--chat-background); border-left: 3px solid var(--chat-accent); transform-origin: left top; }
   .chat-body { font-family: var(--chat-message-font, inherit); }
-  .chat-stream[data-align=right] .chat-message { border-left: 0; border-right: 3px solid var(--chat-accent); }
+  .chat-stream[data-align=right] .chat-message { transform-origin: right top; border-left: 0; border-right: 3px solid var(--chat-accent); }
   .chat-stream[data-style=caption] .chat-message { border: 0; border-radius: 0; padding: .2em .35em; background: transparent; text-shadow: 0 1px 3px #000, 0 0 7px #000; }
   .chat-stream[data-style=neon] .chat-message { border: 1px solid var(--chat-accent); box-shadow: inset 0 0 12px var(--chat-glow); }
   .chat-stream[data-style=crystal] {
     --chat-top-inset: 18px;
-    position: relative; gap: .57em; padding: var(--chat-top-inset) 22px 22px;
+    gap: .57em; padding: var(--chat-top-inset) 22px 22px;
     mask-image: linear-gradient(transparent var(--chat-top-inset), black calc(var(--chat-top-inset) + 1.65em));
   }
   .chat-stream[data-style=crystal] .chat-message {
@@ -84,7 +84,6 @@
   .chat-badge, .chat-emote { display: inline-block; vertical-align: -.2em; width: auto; height: 1.1em; margin-right: .25em; object-fit: contain; }
   .chat-emote { height: 1.45em; margin-right: 0; vertical-align: -.35em; }
   .chat-time { opacity: .76; font-size: .73em; margin-right: .55em; }
-  @keyframes chat-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
   @keyframes crystal-shimmer { from { opacity: .58; } to { opacity: 1; } }
   .chat-stream[data-style=bubble] .chat-message {
     border: 0; border-bottom-left-radius: 3px; box-shadow: 0 3px 8px #0002;
@@ -111,13 +110,7 @@
   .chat-stream .chat-message .chat-author { font-size: var(--chat-nickSize); }
   .chat-stream[data-stack=true] .chat-body { display: block; }
   .chat-stream[data-stack=false] .chat-message :is(.chat-author,.chat-body) { display: inline; }
-  @keyframes slide { from { opacity: 0; transform: translateX(-36px); } }
-  @keyframes fade { from { opacity: 0; } }
-  @keyframes pop { from { opacity: 0; transform: scale(.8); } }
-  .chat-stream[data-motion=slide] .chat-message { animation: slide .32s ease-out both; }
-  .chat-stream[data-motion=fade] .chat-message { animation: fade .38s ease-out both; }
-  .chat-stream[data-motion=pop] .chat-message { animation: pop .3s ease-out both; }
-  .chat-stream[data-motion=none] .chat-message, .chat-stream[data-motion=none] .chat-spark { animation: none; }
+  .chat-stream[data-motion=none] .chat-spark { animation: none; }
   @media(prefers-reduced-motion: reduce) { .chat-message, .chat-spark { animation: none !important; } }
 </style></head><body><div class="chat-stream" id="chat"></div><script>
 function createChat(root, settings) {
@@ -218,20 +211,74 @@ function createChat(root, settings) {
     element.append(author, config.stacked ? '' : '  ', body);
   }
 
+  const motionEnabled = () => !reducedMotion.matches && typeof root.animate === 'function';
+  const timing = (duration) => ({ duration, easing: config.easing === 'linear' ? 'linear' :
+    config.easing === 'soft' ? 'ease-in-out' : 'cubic-bezier(.19,.62,.26,1)' });
+  const pose = (y, x = 0, sx = 1, sy = sx, opacity = 1) => ({
+    transform: `translate(${x}px, ${y}px) scale(${sx}, ${sy})`, opacity
+  });
+  const snapshot = () => motionEnabled() ? rows.map(row => {
+    const style = getComputedStyle(row.element);
+    const m = style.transform === 'none' ? null : new DOMMatrixReadOnly(style.transform);
+    return { row, bounds: row.element.getBoundingClientRect(), sx: m?.a ?? 1, sy: m?.d ?? 1, alpha: +style.opacity };
+  }) : [];
+
   function remove(index) {
     const [row] = rows.splice(index, 1);
     row.motion?.cancel();
     row.element.remove();
   }
 
-  function prune() {
-    clearTimeout(expiry);
-    while (rows.length > config.limit) remove(0);
-    if (config.ttl) {
-      const maxAge = config.ttl * 1000;
-      while (rows.length && Date.now() - rows[0].received >= maxAge) remove(0);
-      if (rows.length) expiry = setTimeout(prune, Math.max(1, rows[0].received + maxAge - Date.now()));
+  function rearrange(previous) {
+    if (!previous.length) return;
+    const frame = root.getBoundingClientRect();
+    const retained = new Set(rows);
+    for (const { row, bounds, sx, sy, alpha } of previous) {
+      const el = row.element;
+      row.motion?.cancel();
+      if (retained.has(row)) {
+        const to = el.getBoundingClientRect();
+        const dx = (config.align === 'right' ? bounds.right - to.right : bounds.left - to.left);
+        const dy = bounds.top - to.top;
+        if (+config.shiftMs > 0 && (Math.abs(dy) > .3 || Math.abs(dx) > .3 || alpha < 1 || sx !== 1 || sy !== 1)) {
+          row.motion = el.animate([pose(dy, dx, sx, sy, alpha), pose(0)], timing(config.shiftMs));
+        }
+      } else if (config.exitMotion !== 'none' && +config.exitMs > 0 && bounds.bottom > frame.top && bounds.top < frame.bottom && alpha > 0) {
+        const width = bounds.width / sx;
+        const left = config.align === 'right' ? bounds.right - width : bounds.left;
+        el.classList.add('chat-leaving');
+        el.setAttribute('aria-hidden', 'true');
+        Object.assign(el.style, {
+          position: 'absolute', top: `${bounds.top - frame.top}px`, left: `${left - frame.left}px`,
+          width: `${width}px`, pointerEvents: 'none'
+        });
+        root.append(el);
+        const ghosts = root.querySelectorAll('.chat-leaving');
+        if (ghosts.length > 40) ghosts[0].remove();
+        const end = config.exitMotion === 'shrink' ? pose(-14, 0, .68, .68, 0) :
+          pose(config.exitMotion === 'up' ? -config.motionDistance : 0, 0, sx, sy, 0);
+        el.animate([pose(0, 0, sx, sy, alpha), end], timing(config.exitMs)).onfinish = () => el.remove();
+      }
     }
+  }
+
+  function prune(previous = snapshot()) {
+    clearTimeout(expiry);
+    const cutoff = root.clientHeight - parseFloat(getComputedStyle(root).paddingTop)
+      - parseFloat(getComputedStyle(root).paddingBottom);
+    const gap = parseFloat(getComputedStyle(root).rowGap) || 0;
+    let height = 0;
+    let first = rows.length;
+    for (let i = rows.length - 1; i >= 0; i--) {
+      height += rows[i].element.offsetHeight + (i < rows.length - 1 ? gap : 0);
+      if (i < rows.length - 1 && height > cutoff + 1) break;
+      first = i;
+    }
+    const now = Date.now();
+    while (rows.length && (first-- > 0 || rows.length > config.limit ||
+      (config.ttl && now - rows[0].received >= config.ttl * 1000))) remove(0);
+    if (config.ttl && rows.length) expiry = setTimeout(prune, Math.max(1, rows[0].received + config.ttl * 1000 - now));
+    rearrange(previous);
     root.dispatchEvent(new CustomEvent('chat-updated', { detail: rows.length }));
   }
 
@@ -240,7 +287,8 @@ function createChat(root, settings) {
       for (const row of rows) row.motion?.cancel();
       for (const leaving of root.querySelectorAll('.chat-leaving')) leaving.remove();
     }
-    config = next;
+    config = { enterMs: 0, shiftMs: 320, exitMs: 360, exitMotion: 'up', motionDistance: 36, easing: 'out', ...next };
+    next = config;
     root.dataset.style = next.style;
     root.dataset.align = next.align;
     root.dataset.font = next.font;
@@ -252,73 +300,34 @@ function createChat(root, settings) {
     const alpha = Math.round(next.opacity * 2.55).toString(16).padStart(2, '0');
     const vars = { text: next.text, accent: next.accent, background: next.background + alpha, glow: next.accent + '44', size: `${next.size}px`, radius: `${next.radius}px` };
     for (const [key, value] of Object.entries(vars)) root.style.setProperty(`--chat-${key}`, value);
-    prune();
     for (const row of rows) fill(row);
+    prune([]);
   }
 
-  function animateArrival(row, previous) {
-    const frame = root.getBoundingClientRect();
-    const streamStyle = getComputedStyle(root);
-    const visibleTop = frame.top + parseFloat(streamStyle.paddingTop);
-    const distance = row.element.getBoundingClientRect().height + parseFloat(streamStyle.rowGap);
-    const timing = { duration: 490, easing: 'cubic-bezier(.19,.62,.26,1)' };
-    const pose = (y, xScale, yScale, opacity) => ({
-      transform: `translateY(${y}px) scale(${xScale}, ${yScale})`, opacity
-    });
-
-    for (const { oldRow, bounds, xScale, yScale, opacity } of previous) {
-      const { element } = oldRow;
-      oldRow.motion?.cancel();
-      const wasVisible = bounds.bottom > visibleTop && bounds.top < frame.bottom;
-      if (element.isConnected) {
-        const destination = element.getBoundingClientRect();
-        const leavesViewport = destination.bottom <= visibleTop;
-        if (leavesViewport && !wasVisible) continue;
-        const offset = bounds.top - destination.top;
-        const end = leavesViewport ? pose(0, .68, .12, 0) : pose(0, 1, 1, 1);
-        oldRow.motion = element.animate([pose(offset, xScale, yScale, opacity), end], timing);
-      } else if (wasVisible && opacity > 0) {
-        // A row evicted by the limit squeezes out without affecting the stack's layout.
-        const width = bounds.width / xScale;
-        const left = config.align === 'right' ? bounds.right - width : bounds.left;
-        element.classList.add('chat-leaving');
-        element.setAttribute('aria-hidden', 'true');
-        Object.assign(element.style, {
-          position: 'absolute', top: `${bounds.top - frame.top}px`, left: `${left - frame.left}px`,
-          width: `${width}px`, pointerEvents: 'none'
-        });
-        root.append(element);
-        element.animate([
-          pose(0, xScale, yScale, opacity), pose(-Math.min(distance, 56), .68, .12, 0)
-        ], timing).onfinish = () => element.remove();
-      }
-    }
-    row.motion = row.element.animate([
-      pose(Math.min(distance, 64), .9, .8, 0),
-      { ...pose(-3, 1.015, 1.025, 1), offset: .78 },
-      pose(0, 1, 1, 1)
-    ], timing);
+  function animateArrival(row) {
+    const { motion, motionDistance: distance } = config;
+    if (!motionEnabled() || motion === 'none') return;
+    const crystal = motion === 'auto' && config.style === 'crystal';
+    const initial = crystal ? pose(Math.min(row.element.offsetHeight + config.gap, distance + 28), 0, .9, .8, 0) :
+      motion === 'slide' ? pose(0, -distance, 1, 1, 0) :
+      motion === 'pop' ? pose(0, 0, .8, .8, 0) : pose(motion === 'auto' ? 6 : 0, 0, 1, 1, 0);
+    const target = pose(0);
+    const duration = config.enterMs || (crystal ? 490 : ({slide: 320, fade: 380, pop: 300}[motion] ?? 200));
+    const frames = crystal ? [initial, {...pose(-3, 0, 1.015, 1.025), offset: .78}, target] : [initial, target];
+    row.motion = row.element.animate(frames, timing(duration));
   }
 
   function add(message, animate = true) {
     if (message.id && rows.some((row) => row.message.id === message.id)) return;
-    const floating = animate && config.motion === 'auto' && config.style === 'crystal' && !reducedMotion.matches && typeof root.animate === 'function';
-    const previous = floating ? rows.map((oldRow) => {
-      const style = getComputedStyle(oldRow.element);
-      const matrix = style.transform === 'none' ? null : new DOMMatrixReadOnly(style.transform);
-      return {
-        oldRow, bounds: oldRow.element.getBoundingClientRect(), opacity: Number(style.opacity),
-        xScale: matrix?.a ?? 1, yScale: matrix?.d ?? 1
-      };
-    }) : [];
+    const previous = animate ? snapshot() : [];
     const element = document.createElement('div');
     element.className = 'chat-message';
     const row = { message, element, received: Date.now() };
     fill(row);
     rows.push(row);
     root.append(element);
-    prune();
-    if (floating) animateArrival(row, previous);
+    prune(previous);
+    if (animate && element.isConnected) animateArrival(row);
   }
 
   function clear() {
@@ -336,8 +345,7 @@ function createChat(root, settings) {
       const messageId = data.messageId ?? data.msgId;
       if (!messageId) return;
       const index = rows.findIndex((row) => row.message.id === messageId);
-      if (index >= 0) remove(index);
-      prune();
+      if (index >= 0) { const previous = snapshot(); remove(index); prune(previous); }
       return;
     }
     if (type !== 'ChatMessage') return;
@@ -358,6 +366,7 @@ function createChat(root, settings) {
   }
 
   apply(settings);
+  new ResizeObserver(() => prune()).observe(root);
   return { apply, add, clear, receive };
 }
 

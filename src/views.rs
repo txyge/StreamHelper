@@ -358,6 +358,7 @@ impl eframe::App for Panel {
                         self.chat.remove(0);
                     }
                     self.chat.push(line);
+                    self.chat_count += 1;
                 }
             }
         }

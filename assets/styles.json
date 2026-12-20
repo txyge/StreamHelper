@@ -20,7 +20,13 @@
     "width": 96,
     "nickSize": 87,
     "motion": "auto",
-    "stacked": true
+    "stacked": true,
+    "enterMs": 0,
+    "shiftMs": 320,
+    "exitMs": 360,
+    "exitMotion": "up",
+    "motionDistance": 36,
+    "easing": "out"
   },
   "presets": {
     "crystal": {
