@@ -20,6 +20,29 @@ pub fn install(ctx: &Context) {
         faces.insert(0, key.into());
         fonts.families.insert(family, faces);
     }
+    macro_rules! chat_fonts {
+        ($($key:literal),+ $(,)?) => {
+            $(
+                let bytes=include_bytes!(concat!("../assets/chat-fonts/",$key,".ttf"));
+                fonts.font_data.insert($key.into(),FontData::from_static(bytes).into());
+                let mut faces=fonts.families[&FontFamily::Proportional].clone();
+                faces.insert(0,$key.into());
+                fonts.families.insert(FontFamily::Name($key.into()),faces);
+            )+
+        }
+    }
+    chat_fonts!(
+        "rubik",
+        "trebuchet",
+        "bahnschrift",
+        "georgia",
+        "palatino",
+        "cascadia",
+        "comic",
+        "runes",
+        "italic",
+        "script"
+    );
     ctx.set_fonts(fonts);
     ctx.all_styles_mut(|s| {
         let v = &mut s.visuals;

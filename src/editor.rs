@@ -232,6 +232,7 @@ impl Panel {
                 }
             }
             2 => {
+                let previous = cfg["motion"].clone();
                 choices(
                     ui,
                     cfg,
@@ -245,6 +246,12 @@ impl Panel {
                         ("none", "Без анимации"),
                     ],
                 );
+                if cfg["motion"] != previous {
+                    self.demo = true;
+                    self.samples = self.samples.max(1);
+                    self.demo_arrival = Some(now());
+                    ui.ctx().request_repaint();
+                }
                 ui.horizontal_wrapped(|ui| {
                     ui.selectable_value(&mut cfg["align"], json!("left"), "Слева");
                     ui.selectable_value(&mut cfg["align"], json!("right"), "Справа");
@@ -357,7 +364,12 @@ impl Panel {
                                 }
                                 &self.chat[i]
                             };
-                            message(ui, cfg, line, max_width);
+                            let start = if self.demo {
+                                (i + 1 == count).then_some(self.demo_arrival).flatten()
+                            } else {
+                                Some(line.received)
+                            };
+                            message(ui, cfg, line, max_width, start);
                             if ui.cursor().bottom() < area.top() {
                                 break;
                             }
@@ -375,19 +387,22 @@ impl Panel {
             if ui.button("+ Сообщение").clicked() {
                 self.demo = true;
                 self.samples += 1;
+                self.demo_arrival = Some(now());
+                ui.ctx().request_repaint();
             }
             if ui.button("Очистить").clicked() {
                 if self.demo {
-                    self.samples = 0
+                    self.samples = 0;
+                    self.demo_arrival = None;
                 } else {
                     self.chat.clear();
                 }
             }
         });
-        ui.label("Точные шрифты, анимации и значки видны в OBS.");
+        ui.label("Нажмите «+ Сообщение», чтобы увидеть появление. Шрифты могут отличаться в OBS.");
     }
 }
-fn message(ui: &mut Ui, cfg: &Value, line: &ChatLine, width: f32) {
+fn message(ui: &mut Ui, cfg: &Value, line: &ChatLine, width: f32, start: Option<f64>) {
     let style = text(&cfg["style"]);
     let accent = color(&cfg["accent"]);
     let size = cfg["size"].as_f64().unwrap_or(18.) as f32;
@@ -429,19 +444,37 @@ fn message(ui: &mut Ui, cfg: &Value, line: &ChatLine, width: f32) {
             nick_color,
         ),
     );
-    let mut format = TextFormat::simple(
-        if style == "terminal" || cfg["font"] == "cascadia" {
-            FontId::monospace(size)
-        } else {
-            FontId::proportional(size)
-        },
-        color(&cfg["text"]),
+    let font = text(&cfg["font"]);
+    let family = match font {
+        "default" if style == "terminal" => FontFamily::Name("cascadia".into()),
+        "rubik" | "trebuchet" | "bahnschrift" | "georgia" | "palatino" | "cascadia" | "comic"
+        | "runes" | "italic" | "script" => FontFamily::Name(font.into()),
+        _ => FontFamily::Proportional,
+    };
+    let body = if font == "runes" {
+        rune_text(&line.body)
+    } else {
+        line.body.clone()
+    };
+    job.append(
+        &body,
+        0.,
+        TextFormat::simple(FontId::new(size, family), color(&cfg["text"])),
     );
-    format.italics = cfg["font"] == "italic";
-    job.append(&line.body, 0., format);
     let galley = ui.fonts(|f| f.layout_job(job));
-    let (rect, _) = ui.allocate_exact_size(galley.size() + vec2(30., 15.), Sense::hover());
-    let p = ui.painter();
+    let (layout_rect, _) = ui.allocate_exact_size(galley.size() + vec2(30., 15.), Sense::hover());
+    let motion = arrival(
+        text(&cfg["motion"]),
+        style,
+        start.map_or(f64::INFINITY, |t| now() - t),
+    );
+    if motion.active {
+        ui.ctx().request_repaint();
+    }
+    let rect = Rect::from_center_size(layout_rect.center(), layout_rect.size() * motion.scale)
+        .translate(motion.shift);
+    let mut p = ui.painter().clone();
+    p.multiply_opacity(motion.opacity);
     let mut radius = CornerRadius::same(cfg["radius"].as_u64().unwrap_or(10) as u8);
     let right = cfg["align"] == "right";
     if style == "bubble" {
@@ -497,5 +530,88 @@ fn message(ui: &mut Ui, cfg: &Value, line: &ChatLine, width: f32) {
         }
         _ => {}
     }
-    p.galley(rect.min + offset, galley, Color32::WHITE);
+    let mut shape = Shape::galley(rect.min + offset * motion.scale, galley, Color32::WHITE);
+    if motion.scale != 1. {
+        use egui::emath::TSTransform;
+        let origin = rect.min + offset * motion.scale;
+        shape.transform(TSTransform::new(
+            origin.to_vec2() * (1. - motion.scale),
+            motion.scale,
+        ));
+    }
+    p.add(shape);
+}
+
+struct Arrival {
+    opacity: f32,
+    scale: f32,
+    shift: Vec2,
+    active: bool,
+}
+fn arrival(mode: &str, style: &str, age: f64) -> Arrival {
+    let seconds = match mode {
+        "none" => 0.,
+        "slide" => 0.32,
+        "fade" => 0.38,
+        "pop" => 0.30,
+        _ if style == "crystal" => 0.55,
+        _ => 0.20,
+    };
+    if age >= seconds || seconds == 0. {
+        return Arrival {
+            opacity: 1.,
+            scale: 1.,
+            shift: Vec2::ZERO,
+            active: false,
+        };
+    }
+    let remaining = (1. - (age / seconds).clamp(0., 1.) as f32).powi(3);
+    let (shift, scale) = match mode {
+        "slide" => (vec2(-36. * remaining, 0.), 1.),
+        "fade" => (Vec2::ZERO, 1.),
+        "pop" => (Vec2::ZERO, 1. - 0.2 * remaining),
+        _ if style == "crystal" => (vec2(0., 40. * remaining), 1. - 0.1 * remaining),
+        _ => (vec2(0., 6. * remaining), 1.),
+    };
+    Arrival {
+        opacity: 1. - remaining,
+        scale,
+        shift,
+        active: true,
+    }
+}
+fn rune_text(body: &str) -> String {
+    const RUS: &str = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя";
+    const LAT: &str = "abcdefghijklmnopqrstuvwxyz";
+    const RUNES_RU: [&str; 33] = [
+        "ᚤ", "Ꮆ", "ᛒ", "ᛚ", "ᚦ", "ᛊ", "ᛊ", "ᛯ", "℥", "ᛋ", "ᛋ", "ᛕ", "ᚳ", "ᛖ", "ᚺ", "ᛜ", "ᚢ", "ᚹ",
+        "ᛈ", "ᛠ", "ᚴ", "ᛄ", "ᚷ", "ᛪ", "ᛋ", "Ⱎ", "Ⱎᛧ", "Ⱃ", "Ⱃᛁ", "Ⱃ", "Ⰵ", "ᚿᛜ", "ᚱ",
+    ];
+    const RUNES_LAT: &str = "ᚣᛒᛈᚦᛊᚪᛩᚺᛙᛇᛕᚳᛖᚻᛜᚹᛟᚱᛢᛠᛋᚴᛞᚷᛉᛪ";
+    let mut result = String::new();
+    for ch in body.chars() {
+        let c = ch.to_lowercase().next().unwrap_or(ch);
+        if let Some(i) = RUS.chars().position(|v| v == c) {
+            result.push_str(RUNES_RU[i]);
+        } else if let Some(i) = LAT.find(c) {
+            result.push(RUNES_LAT.chars().nth(i).unwrap_or(ch));
+        } else {
+            result.push(ch);
+        }
+    }
+    result
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn arrival_matches_selected_effect() {
+        assert!(!arrival("none", "crystal", 0.).active);
+        assert!(arrival("slide", "card", 0.1).shift.x < 0.);
+        assert_eq!(arrival("fade", "card", 0.1).shift, Vec2::ZERO);
+        assert!(arrival("fade", "card", 0.1).opacity < 1.);
+        assert!(arrival("pop", "card", 0.1).scale < 1.);
+        assert!(!arrival("pop", "card", 1.).active);
+        assert!(arrival("auto", "crystal", 0.1).shift.y > 0.);
+    }
 }
