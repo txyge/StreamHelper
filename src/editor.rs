@@ -215,13 +215,30 @@ impl Panel {
                     ("stacked", "Ник над сообщением"),
                     ("nickColors", "Цвета ников Twitch"),
                     ("badges", "Значки канала"),
-                    ("emotes", "Эмоции Twitch"),
+                    ("emotes", "Смайлики Twitch"),
+                    ("sevenTv", "Смайлики 7TV"),
+                    ("animatedEmotes", "Анимировать смайлики"),
                     ("timestamps", "Время сообщения"),
                 ] {
                     let mut v = cfg[key] == true;
                     if ui.checkbox(&mut v, label).changed() {
                         cfg[key] = json!(v);
                     }
+                }
+                if cfg["sevenTv"] == true {
+                    let mut channel = text(&cfg["sevenTvChannel"]).to_owned();
+                    ui.label("Twitch ID канала для 7TV");
+                    if ui
+                        .add(
+                            TextEdit::singleline(&mut channel)
+                                .hint_text("Автоматически")
+                                .char_limit(20),
+                        )
+                        .changed()
+                    {
+                        cfg["sevenTvChannel"] = json!(channel.trim());
+                    }
+                    ui.label("Глобальные смайлики загрузятся сразу, смайлики канала — после первого сообщения. Проверить их можно в OBS.");
                 }
             }
             2 => {

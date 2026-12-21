@@ -158,6 +158,63 @@ function createChat(root, settings) {
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let config = settings;
   let expiry;
+  let imageLayoutFrame;
+  const sevenTvSets = new Map();
+
+  function scheduleImageLayout() {
+    if (!imageLayoutFrame) imageLayoutFrame = requestAnimationFrame(() => {
+      imageLayoutFrame = null;
+      prune();
+    });
+  }
+
+  function loadSevenTv(channel = '') {
+    if (!config.sevenTv || sevenTvSets.has(channel) || sevenTvSets.size >= 12) return;
+    sevenTvSets.set(channel, null);
+    const path = channel ? '/users/twitch/' + channel : '/emote-sets/global';
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    fetch('https://7tv.io/v3' + path, {signal: controller.signal, credentials: 'omit', referrerPolicy: 'no-referrer'})
+      .then(response => {
+        if (response.status === 404) return null;
+        if (!response.ok) throw new Error('7TV ' + response.status);
+        return response.json();
+      })
+      .then(set => {
+        const emotes = channel ? set?.emote_set?.emotes : set?.emotes;
+        const catalog = new Map();
+        for (const entry of Array.isArray(emotes) ? emotes : []) {
+          const host = entry?.data?.host;
+          if (typeof entry?.name !== 'string' || typeof host?.url !== 'string' || !Array.isArray(host.files)) continue;
+          let url;
+          try { url = new URL(host.url, 'https://7tv.io'); } catch { continue; }
+          if (url.protocol !== 'https:' || !['cdn.7tv.app', 'cdn.7tv.io'].includes(url.hostname)) continue;
+          const file = host.files.find(v => v?.name === '2x.webp') ?? host.files.find(v => v?.name === '1x.webp');
+          if (!file) continue;
+          const staticName = typeof file.static_name === 'string' && /^[12]x(?:_static)?\.webp$/.test(file.static_name)
+            ? file.static_name : file.name;
+          catalog.set(entry.name, {url: url.href + '/' + file.name, static: url.href + '/' + staticName});
+        }
+        sevenTvSets.set(channel, catalog);
+        if (!config.sevenTv) return;
+        const previous = snapshot();
+        for (const row of rows) {
+          if (!channel || row.message.channel === channel) fillBody(row.element.querySelector('.chat-body'), row.message);
+        }
+        prune(previous);
+      })
+      .catch(() => {
+        // Retry on a subsequent chat event after a transient failure.
+        setTimeout(() => sevenTvSets.delete(channel), 30000);
+      })
+      .finally(() => clearTimeout(timeout));
+  }
+
+  function channelId(message) {
+    const id = String(config.sevenTvChannel || message || '');
+    return /^\d{1,20}$/.test(id) ? id : '';
+  }
+
 
   function displayText(text) {
     if (config.font === 'runes') return text.replace(/[a-zа-яё]/gi, (letter) => runeLetters[letter.toLowerCase()]);
@@ -173,27 +230,70 @@ function createChat(root, settings) {
     img.className = kind;
     img.alt = label;
     img.referrerPolicy = 'no-referrer';
-    img.addEventListener('error', () => img.replaceWith(kind === 'chat-emote' ? label : ''), { once: true });
+    img.addEventListener('error', () => {
+      img.replaceWith(kind === 'chat-emote' ? label : '');
+      scheduleImageLayout();
+    }, { once: true });
+    img.addEventListener('load', scheduleImageLayout, { once: true });
     img.src = url.href;
     return img;
   }
 
-  function bodyFor(body, emotes) {
-    const bodyNode = document.createDocumentFragment();
-    let cursor = 0;
-    for (const emote of [...emotes].filter(Boolean).sort((a, b) => (a.StartIndex ?? a.startIndex) - (b.StartIndex ?? b.startIndex))) {
-      const start = emote.StartIndex ?? emote.startIndex;
-      const end = emote.EndIndex ?? emote.endIndex;
-      const name = emote.Name ?? emote.name;
-      const candidate = body.slice(start, end + 1);
-      if (!Number.isInteger(start) || !Number.isInteger(end) || start < cursor || end < start || end >= body.length || (name && name !== candidate)) continue;
-      const img = image(emote.ImageUrl ?? emote.imageUrl, candidate, 'chat-emote');
-      if (!img) continue;
-      bodyNode.append(displayText(body.slice(cursor, start)), img);
-      cursor = end + 1;
+  function twitchImage(emote, label) {
+    const source = emote.ImageUrl ?? emote.imageUrl;
+    let url;
+    try { url = new URL(source); } catch { return null; }
+    if (url.hostname === 'static-cdn.jtvnw.net') {
+      url.pathname = url.pathname.replace(/(\/emoticons\/v2\/[^/]+\/)(?:static|default|animated)\//,
+        '$1' + (config.animatedEmotes === false ? 'static' : 'default') + '/');
     }
-    bodyNode.append(displayText(body.slice(cursor)));
-    return bodyNode;
+    return image(url.href, label, 'chat-emote');
+  }
+
+  function fillBody(node, message) {
+    const {text: body, emotes, channel} = message;
+    const unmatched = (part) => {
+      if (!config.sevenTv) {
+        node.append(displayText(part));
+        return;
+      }
+      const channelSet = sevenTvSets.get(channel);
+      const globalSet = sevenTvSets.get('');
+      if (!channelSet?.size && !globalSet?.size) {
+        node.append(displayText(part));
+        return;
+      }
+      for (const token of part.split(/(\s+)/u)) {
+        const entry = channelSet?.get(token) ?? globalSet?.get(token);
+        const emote = entry && image(config.animatedEmotes === false ? entry.static : entry.url, token, 'chat-emote');
+        node.append(emote || displayText(token));
+      }
+    };
+    node.replaceChildren();
+    let cursor = 0;
+    if (config.emotes) {
+      const offsets = [0];
+      for (const char of body) offsets.push(offsets.at(-1) + char.length);
+      const sorted = (emotes || []).filter(Boolean).sort((a, b) => (a.StartIndex ?? a.startIndex) - (b.StartIndex ?? b.startIndex));
+      for (const emote of sorted) {
+        let start = emote.StartIndex ?? emote.startIndex;
+        let end = (emote.EndIndex ?? emote.endIndex) + 1;
+        const name = emote.Name ?? emote.name;
+        if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start) continue;
+        if (name && body.slice(start, end) !== name) {
+          start = offsets[start];
+          end = offsets[end];
+          if (start === undefined || end === undefined || body.slice(start, end) !== name) continue;
+        }
+        if (start < cursor || end > body.length) continue;
+        const img = twitchImage(emote, body.slice(start, end));
+        if (!img) continue;
+        unmatched(body.slice(cursor, start));
+        node.append(img);
+        cursor = end;
+      }
+    }
+    unmatched(body.slice(cursor));
   }
 
   function fill(row) {
@@ -221,7 +321,7 @@ function createChat(root, settings) {
     }
     const body = document.createElement('span');
     body.className = 'chat-body';
-    body.append(config.emotes ? bodyFor(message.text, message.emotes) : displayText(message.text));
+    fillBody(body, message);
     if (!isCrystal) {
       author.append(name);
       element.append(author, config.stacked ? '' : '  ', body);
@@ -336,7 +436,7 @@ function createChat(root, settings) {
       for (const row of rows) row.motion?.cancel();
       for (const leaving of root.querySelectorAll('.chat-leaving')) leaving.remove();
     }
-    config = { enterMs: 0, shiftMs: 320, exitMs: 360, exitMotion: 'up', motionDistance: 36, easing: 'out', ...next };
+    config = { animatedEmotes: true, sevenTv: true, enterMs: 0, shiftMs: 320, exitMs: 360, exitMotion: 'up', motionDistance: 36, easing: 'out', ...next };
     next = config;
     root.dataset.style = next.style;
     root.dataset.align = next.align;
@@ -351,6 +451,9 @@ function createChat(root, settings) {
     for (const [key, value] of Object.entries(vars)) root.style.setProperty(`--chat-${key}`, value);
     for (const row of rows) fill(row);
     prune([]);
+    loadSevenTv();
+    const channel = channelId();
+    if (channel) loadSevenTv(channel);
   }
 
   function animateArrival(row) {
@@ -368,6 +471,8 @@ function createChat(root, settings) {
 
   function add(message, animate = true) {
     if (message.id && rows.some((row) => row.message.id === message.id)) return;
+    loadSevenTv();
+    if (message.channel) loadSevenTv(message.channel);
     const previous = animate ? snapshot() : [];
     const element = document.createElement('div');
     element.className = 'chat-message';
@@ -407,6 +512,7 @@ function createChat(root, settings) {
       id: data.messageId ?? legacy.msgId ?? legacy.messageId,
       name: String(user.name ?? user.displayName ?? legacy.displayName ?? legacy.username ?? legacy.userName ?? user.login ?? 'Зритель'),
       color: user.color ?? legacy.color,
+      channel: channelId(data.broadcaster?.id ?? legacy.broadcaster?.id ?? data.channelId),
       text,
       emotes: Array.isArray(data.emotes ?? legacy.emotes) ? (data.emotes ?? legacy.emotes) : [],
       badges: Array.isArray(user.badges ?? legacy.badges) ? (user.badges ?? legacy.badges) : [],

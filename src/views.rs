@@ -323,6 +323,11 @@ impl Panel {
                 matches!(url.scheme(), "ws" | "wss"),
                 "Нужен адрес WebSocket"
             );
+            let channel = text(&self.settings["sevenTvChannel"]);
+            anyhow::ensure!(
+                self.settings["sevenTv"] != true || channel.bytes().all(|c| c.is_ascii_digit()),
+                "Укажите числовой Twitch ID для 7TV или оставьте поле пустым"
+            );
             services::save(&self.dir.join("settings.json"), &self.settings)?;
             self.error = "Настройки сохранены".into();
         }
