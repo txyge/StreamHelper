@@ -95,6 +95,7 @@ fn main() -> Result<()> {
         }
     });
     let mut viewport = ViewportBuilder::default()
+        .with_title(concat!("StreamHelper ", env!("CARGO_PKG_VERSION")))
         .with_inner_size([1130., 770.])
         .with_min_inner_size([810., 540.]);
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")) {
