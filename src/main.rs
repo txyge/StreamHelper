@@ -2,6 +2,8 @@
 mod bot;
 mod design;
 mod editor;
+mod imports;
+mod packs;
 use design::*;
 mod db;
 mod services;
@@ -112,7 +114,10 @@ fn main() -> Result<()> {
         .map(ToString::to_string)
         .unwrap_or_default();
     let viewers = viewers::ViewerSettings::load(&dir, text(&settings["url"]));
+    let imported_styles = imports::load_style_library(&dir, &styles["defaults"]);
     let app = Panel {
+        imported_styles,
+        asset_dialog: None,
         viewers,
         dir,
         port,
@@ -204,6 +209,8 @@ struct Panel {
     demo: bool,
     chat_tab: usize,
     profile: usize,
+    imported_styles: Vec<Value>,
+    asset_dialog: Option<imports::AssetDialog>,
     stage: usize,
     samples: usize,
     demo_arrival: Option<f64>,

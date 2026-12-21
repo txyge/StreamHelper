@@ -85,7 +85,7 @@ impl Panel {
         })
         .inner
     }
-    pub fn controls(&mut self, ui: &mut Ui) {
+    pub fn controls(&mut self, ui: &mut Ui) -> Result<()> {
         ui.horizontal_wrapped(|ui| {
             for (idx, name) in ["Стиль", "Текст", "Показ", "Анимации", "OBS"]
                 .iter()
@@ -95,6 +95,32 @@ impl Panel {
             }
         });
         ui.separator();
+        if self.chat_tab == 0 {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("+ Добавить стиль").clicked() {
+                    self.asset_picker(imports::AssetAction::LoadStyle);
+                }
+                if ui.button("Экспорт стиля").clicked() {
+                    self.asset_picker(imports::AssetAction::SaveStyle);
+                }
+            });
+            if !self.imported_styles.is_empty() {
+                let mut picked = None;
+                ComboBox::from_id_salt("imported-chat-styles")
+                    .selected_text("Применить импортированный стиль")
+                    .truncate()
+                    .show_ui(ui, |ui| {
+                        for (index, style) in self.imported_styles.iter().enumerate() {
+                            if ui.selectable_label(false, text(&style["name"])).clicked() {
+                                picked = Some(index);
+                            }
+                        }
+                    });
+                if let Some(index) = picked {
+                    self.apply_imported_style(index)?;
+                }
+            }
+        }
         let cfg = &mut self.settings;
         match self.chat_tab {
             0 => {
@@ -344,6 +370,7 @@ impl Panel {
                 );
             }
         }
+        Ok(())
     }
     pub fn preview(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {

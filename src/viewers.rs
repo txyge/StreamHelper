@@ -27,6 +27,9 @@ pub struct ViewerSettings {
     preview_time: Option<f64>,
     distance: f32,
     textures: Vec<[TextureHandle; 2]>,
+    packs: Vec<String>,
+    pack_name: Option<String>,
+    custom_pack: Option<packs::SpritePack>,
 }
 
 impl ViewerSettings {
@@ -38,6 +41,16 @@ impl ViewerSettings {
         let number = |key: &str, fallback: i64, min, max| {
             saved[key].as_i64().unwrap_or(fallback).clamp(min, max)
         };
+        let packs = packs::pack_names(dir);
+        let pack_name = saved["pack"]
+            .as_str()
+            .filter(|name| packs.iter().any(|entry| entry == *name));
+        let custom_pack = pack_name.and_then(|name| {
+            packs::SpritePack::from_path(&dir.join("viewer-packs").join(name)).ok()
+        });
+        let pack_name = pack_name
+            .filter(|_| custom_pack.is_some())
+            .map(str::to_owned);
         Self {
             style: number("style", -1, -1, 3),
             size: number("size", 64, 32, 120),
@@ -53,6 +66,9 @@ impl ViewerSettings {
             preview_time: None,
             distance: 0.,
             textures: vec![],
+            packs,
+            pack_name,
+            custom_pack,
         }
     }
 
@@ -60,8 +76,26 @@ impl ViewerSettings {
         json!({
             "style":self.style, "size":self.size, "speed":self.speed, "floor":self.floor,
             "limit":self.limit,"ttl":self.ttl,"names":self.names,"jumps":self.jumps,
-            "url":self.url.trim(),
+            "url":self.url.trim(), "pack":self.pack_name,
         })
+    }
+
+    pub fn import_pack(&mut self, dir: &std::path::Path, path: &std::path::Path) -> Result<String> {
+        let (name, pack) = packs::import(dir, path)?;
+        self.packs.push(name.clone());
+        self.packs.sort();
+        self.pack_name = Some(name.clone());
+        self.custom_pack = Some(pack);
+        services::save(&dir.join("viewers.json"), &self.config())?;
+        Ok(name.strip_suffix(".zip").unwrap_or(&name).to_owned())
+    }
+
+    fn set_pack(&mut self, dir: &std::path::Path, name: String) -> Result<()> {
+        self.custom_pack = Some(packs::SpritePack::from_path(
+            &dir.join("viewer-packs").join(&name),
+        )?);
+        self.pack_name = Some(name);
+        services::save(&dir.join("viewers.json"), &self.config())
     }
 
     fn load_textures(&mut self, ctx: &Context, specs: &Value) {
@@ -159,14 +193,19 @@ impl ViewerSettings {
         if moving || jumping {
             ui.ctx().request_repaint_after(Duration::from_millis(32));
         }
+        let custom = self.custom_pack.is_some();
+        let textures = match &mut self.custom_pack {
+            Some(pack) => pack.textures(ui.ctx()),
+            None => &self.textures,
+        };
         let mut labels = Vec::new();
         for (i, name) in DEMO_NAMES
             .iter()
             .take(self.limit.min(6) as usize)
             .enumerate()
         {
-            let style = if self.style < 0 {
-                i % self.textures.len()
+            let style = if custom || self.style < 0 {
+                i % textures.len()
             } else {
                 self.style as usize
             };
@@ -179,11 +218,11 @@ impl ViewerSettings {
                 0.
             };
             let frame = (self.distance / 8. + i as f32) as usize % 2;
-            let height = size * 18. / 16.;
-            let rect = Rect::from_min_size(
-                pos2(x - size / 2., ground - height - jump),
-                vec2(size, height),
-            );
+            let texture = &textures[style][frame];
+            let art = texture.size_vec2();
+            let scale = (size / art.x).min(size * 1.5 / art.y);
+            let art = art * scale;
+            let rect = Rect::from_min_size(pos2(x - art.x / 2., ground - art.y - jump), art);
             p.add(Shape::ellipse_filled(
                 pos2(x, ground),
                 vec2(size * 0.27, 2.),
@@ -197,7 +236,7 @@ impl ViewerSettings {
                     max: pos2(0., 1.),
                 }
             };
-            p.image(self.textures[style][frame].id(), rect, uv, Color32::WHITE);
+            p.image(texture.id(), rect, uv, Color32::WHITE);
             if self.names {
                 labels.push((
                     rect.center_top(),
@@ -233,6 +272,9 @@ impl Panel {
         self.viewers.load_textures(ui.ctx(), &specs);
         let mut export = false;
         let mut save = false;
+        let mut import = false;
+        let mut picked_pack = None;
+        let mut use_builtins = false;
         ui.columns(2, |cols| {
             card(&cols[0]).show(&mut cols[0], |ui| {
                 ui.set_width(ui.available_width());
@@ -242,12 +284,45 @@ impl Panel {
                 ui.set_width(ui.available_width());
                 let v = &mut self.viewers;
                 ui.label(bold("Внешний вид", 18.));
-                ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(&mut v.style, -1, "Вперемешку");
-                    for (i, sprite) in list(&specs).iter().enumerate() {
-                        ui.selectable_value(&mut v.style, i as i64, text(&sprite["name"]));
-                    }
-                });
+                import = ui.button("+ Добавить пак персонажей").clicked();
+                if !v.packs.is_empty() {
+                    let display = |name: &str| name.trim_end_matches(".zip").to_owned();
+                    let selected = v
+                        .pack_name
+                        .as_deref()
+                        .map(display)
+                        .unwrap_or_else(|| "Встроенные персонажи".into());
+                    ComboBox::from_id_salt("viewer-pack")
+                        .selected_text(selected)
+                        .truncate()
+                        .show_ui(ui, |ui| {
+                            if ui
+                                .selectable_label(v.pack_name.is_none(), "Встроенные персонажи")
+                                .clicked()
+                            {
+                                use_builtins = true;
+                            }
+                            for name in &v.packs {
+                                if ui
+                                    .selectable_label(
+                                        v.pack_name.as_ref() == Some(name),
+                                        display(name),
+                                    )
+                                    .clicked()
+                                {
+                                    picked_pack = Some(name.clone());
+                                }
+                            }
+                        });
+                }
+                if v.pack_name.is_none() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.selectable_value(&mut v.style, -1, "Вперемешку");
+                        for (i, sprite) in list(&specs).iter().enumerate() {
+                            ui.selectable_value(&mut v.style, i as i64, text(&sprite["name"]));
+                        }
+                    });
+                }
                 ui.spacing_mut().slider_width = (ui.available_width() - 151.).clamp(50., 150.);
                 ui.add(Slider::new(&mut v.size, 32..=120).text("Размер, px"));
                 ui.add(Slider::new(&mut v.speed, 0..=180).text("Скорость, px/с"));
@@ -276,6 +351,17 @@ impl Panel {
             });
         });
         ui.label("Добавьте в OBS источник «Браузер», включите «Локальный файл» и выберите obs-viewers.html. Размер источника задайте по размеру сцены.");
+        if import {
+            self.asset_picker(imports::AssetAction::LoadPack);
+        }
+        if use_builtins {
+            self.viewers.pack_name = None;
+            self.viewers.custom_pack = None;
+            save = true;
+        }
+        if let Some(name) = picked_pack {
+            self.viewers.set_pack(&self.dir, name)?;
+        }
         if save || export {
             let cfg = self.viewers.config();
             let url = url::Url::parse(text(&cfg["url"]))?;
@@ -288,9 +374,17 @@ impl Panel {
             if export {
                 let mut cfg = cfg;
                 cfg["password"] = json!(self.password);
+                let custom;
+                let sprites = if let Some(pack) = &self.viewers.custom_pack {
+                    cfg["style"] = json!(-1);
+                    custom = pack.overlay_sprites();
+                    custom.as_str()
+                } else {
+                    SPRITES
+                };
                 let overlay = include_str!("../assets/viewers.html")
                     .replace("__STREAMERBOT__", include_str!("../assets/streamerbot.js"))
-                    .replace("__SPRITES__", SPRITES)
+                    .replace("__SPRITES__", sprites)
                     .replace("__SETTINGS__", &cfg.to_string().replace('<', "\\u003c"));
                 self.output("obs-viewers.html", overlay)?;
             }

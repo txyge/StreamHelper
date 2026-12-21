@@ -26,20 +26,42 @@ const capacity = Math.floor(bounded(config.limit, 1, 50, 20));
 const speed = bounded(config.speed, 0, 180, 62);
 const floor = bounded(config.floor, 0, 160, 16);
 const ttl = bounded(config.ttl, 0, 3600, 300) * 1000;
-const frames = sprites.map(({palette, body, feet, footY}) => feet.map(legs => {
-  const sprite = document.createElement('canvas');
-  sprite.width = 16;
-  sprite.height = 18;
-  const pixels = sprite.getContext('2d');
-  const paint = (rows, offset) => rows.forEach((row, y) => Array.from(row).forEach((key, x) => {
-    if (!palette[key]) return;
-    pixels.fillStyle = palette[key];
-    pixels.fillRect(x, y + offset, 1, 1);
-  }));
-  paint(body, 0);
-  paint(legs, footY);
-  return sprite;
-}));
+const frames = sprites.map((spec) => {
+  if (spec.png) {
+    const canvases = [document.createElement('canvas'), document.createElement('canvas')];
+    for (const canvas of canvases) canvas.width = canvas.height = 0;
+    const image = new Image();
+    image.onload = () => {
+      const count = spec.frames === 2 ? 2 : 1;
+      const w = image.naturalWidth / count;
+      const h = image.naturalHeight;
+      for (let i = 0; i < canvases.length; i++) {
+        const canvas = canvases[i];
+        canvas.width = w;
+        canvas.height = h;
+        canvas.getContext('2d').drawImage(image, (i % count) * w, 0, w, h, 0, 0, w, h);
+      }
+      wake();
+    };
+    image.src = spec.png;
+    return canvases;
+  }
+  const {palette, body, feet, footY} = spec;
+  return feet.map(legs => {
+    const sprite = document.createElement('canvas');
+    sprite.width = 16;
+    sprite.height = 18;
+    const pixels = sprite.getContext('2d');
+    const paint = (rows, offset) => rows.forEach((row, y) => Array.from(row).forEach((key, x) => {
+      if (!palette[key]) return;
+      pixels.fillStyle = palette[key];
+      pixels.fillRect(x, y + offset, 1, 1);
+    }));
+    paint(body, 0);
+    paint(legs, footY);
+    return sprite;
+  });
+});
 
 function hash(key) {
   let n = 2166136261;
@@ -143,7 +165,11 @@ function draw(time) {
     if (ttl) nextWake = Math.min(nextWake, ttl - age - (reducedMotion.matches ? 0 : 450));
     const bob = moving ? Math.abs(Math.sin(step * Math.PI / 2)) * scale * .55 : 0;
     const art = frames[viewer.style][Math.floor(step) % 2];
-    const y = Math.round(ground - art.height * scale - jump - bob);
+    if (!art.width || !art.height) continue;
+    const artScale = Math.min(size / art.width, size * 1.5 / art.height);
+    const artWidth = art.width * artScale;
+    const artHeight = art.height * artScale;
+    const y = Math.round(ground - artHeight - jump - bob);
     ctx.globalAlpha = reducedMotion.matches ? 1 : Math.max(0, Math.min(1,
       (time - viewer.born) / 220, ttl ? (ttl - age) / 450 : 1));
     ctx.beginPath();
@@ -153,7 +179,8 @@ function draw(time) {
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(viewer.direction, 1);
-    ctx.drawImage(art, -size / 2, 0, size, art.height * scale);
+    ctx.imageSmoothingEnabled = art.width > 64 || art.height > 64;
+    ctx.drawImage(art, -artWidth / 2, 0, artWidth, artHeight);
     ctx.restore();
     if (config.names && viewer.name) labels.push({name: viewer.name, x, y: y - 4, alpha: ctx.globalAlpha});
   }

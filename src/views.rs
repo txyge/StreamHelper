@@ -309,7 +309,9 @@ impl Panel {
             });
             card(&cols[1]).show(&mut cols[1], |ui| {
                 ui.set_width(ui.available_width());
-                self.controls(ui);
+                if let Err(error) = self.controls(ui) {
+                    self.error = error.to_string();
+                }
                 ui.separator();
                 ui.horizontal_wrapped(|ui| {
                     save = ui.button("Сохранить").clicked();
@@ -439,6 +441,9 @@ impl eframe::App for Panel {
                     }
                 });
             });
+        }
+        if let Err(error) = self.update_asset_picker(ctx) {
+            self.error = error.to_string();
         }
         for i in 0..2 {
             if self.pop[i] {
