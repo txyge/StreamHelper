@@ -1,0 +1,300 @@
+use super::*;
+
+const SPRITES: &str = include_str!("../assets/viewer-sprites.json");
+const DEMO_NAMES: [&str; 8] = [
+    "neon_fox",
+    "mira",
+    "pixelpilot",
+    "lisa_live",
+    "artem",
+    "violet",
+    "sova",
+    "kot",
+];
+
+pub struct ViewerSettings {
+    style: i64,
+    size: i64,
+    speed: i64,
+    floor: i64,
+    limit: i64,
+    ttl: i64,
+    names: bool,
+    jumps: bool,
+    url: String,
+    demo: bool,
+    jump_demo: Option<f64>,
+    preview_time: Option<f64>,
+    distance: f32,
+    textures: Vec<[TextureHandle; 2]>,
+}
+
+impl ViewerSettings {
+    pub fn load(dir: &std::path::Path, default_url: &str) -> Self {
+        let saved: Value = fs::read(dir.join("viewers.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        let number = |key: &str, fallback: i64, min, max| {
+            saved[key].as_i64().unwrap_or(fallback).clamp(min, max)
+        };
+        Self {
+            style: number("style", -1, -1, 3),
+            size: number("size", 64, 32, 120),
+            speed: number("speed", 62, 0, 180),
+            floor: number("floor", 16, 0, 160),
+            limit: number("limit", 20, 1, 50),
+            ttl: number("ttl", 300, 0, 3600),
+            names: saved["names"].as_bool().unwrap_or(true),
+            jumps: saved["jumps"].as_bool().unwrap_or(true),
+            url: saved["url"].as_str().unwrap_or(default_url).into(),
+            demo: true,
+            jump_demo: None,
+            preview_time: None,
+            distance: 0.,
+            textures: vec![],
+        }
+    }
+
+    fn config(&self) -> Value {
+        json!({
+            "style":self.style, "size":self.size, "speed":self.speed, "floor":self.floor,
+            "limit":self.limit,"ttl":self.ttl,"names":self.names,"jumps":self.jumps,
+            "url":self.url.trim(),
+        })
+    }
+
+    fn load_textures(&mut self, ctx: &Context, specs: &Value) {
+        if !self.textures.is_empty() {
+            return;
+        }
+        for (i, sprite) in list(specs).iter().enumerate() {
+            self.textures.push(std::array::from_fn(|frame| {
+                let mut image = ColorImage::new([16, 18], Color32::TRANSPARENT);
+                let mut paint = |rows: &Value, offset: usize| {
+                    for (y, row) in list(rows).iter().enumerate() {
+                        for (x, key) in text(row).chars().enumerate().take(16) {
+                            if offset + y >= 18 {
+                                break;
+                            }
+                            if let Some(hex) = sprite["palette"][key.to_string()].as_str() {
+                                image[(x, offset + y)] = Color32::from_hex(hex).unwrap();
+                            }
+                        }
+                    }
+                };
+                paint(&sprite["body"], 0);
+                paint(
+                    &sprite["feet"][frame],
+                    sprite["footY"].as_u64().unwrap() as usize,
+                );
+                ctx.load_texture(
+                    format!("viewer-{i}-{frame}"),
+                    image,
+                    TextureOptions::NEAREST,
+                )
+            }));
+        }
+    }
+
+    fn preview(&mut self, ui: &mut Ui) {
+        let t = ui.input(|i| i.time);
+        if let Some(previous) = self.preview_time.replace(t).filter(|_| self.demo) {
+            self.distance += (t - previous).clamp(0., 0.05) as f32 * self.speed as f32;
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.label(bold("Предпросмотр", 18.));
+            if ui
+                .button(if self.demo {
+                    "Пауза"
+                } else {
+                    "Запустить демо"
+                })
+                .clicked()
+            {
+                self.demo = !self.demo;
+            }
+            if self.jumps && ui.button("Проверить прыжок").clicked() {
+                self.jump_demo = Some(ui.input(|i| i.time));
+            }
+        });
+        let (space, _) = ui.allocate_exact_size(vec2(ui.available_width(), 214.), Sense::hover());
+        let p = ui.painter().with_clip_rect(space);
+        p.rect_filled(space, 11., rgb(24, 35, 54));
+
+        let horizon = space.bottom() - 34.;
+        for (index, fraction) in [0.07, 0.23, 0.36, 0.52, 0.69, 0.82, 0.94]
+            .iter()
+            .enumerate()
+        {
+            let x = space.left() + space.width() * fraction;
+            p.circle_filled(
+                pos2(x, space.top() + 22. + (index % 3) as f32 * 15.),
+                1.5,
+                rgb(132, 160, 194),
+            );
+            let peak = 38. + (index % 3) as f32 * 22.;
+            p.add(Shape::convex_polygon(
+                vec![
+                    pos2(x - 64., horizon),
+                    pos2(x, horizon - peak),
+                    pos2(x + 54., horizon),
+                ],
+                [rgb(40, 62, 84), rgb(48, 69, 94)][index % 2],
+                Stroke::NONE,
+            ));
+        }
+        p.rect_filled(
+            Rect::from_min_max(pos2(space.left(), horizon), space.max),
+            0.,
+            rgb(24, 52, 57),
+        );
+
+        let size = self.size as f32 * 0.68;
+        let width = (space.width() - size - 26.).max(1.);
+        let ground = space.bottom() - (self.floor as f32 * 0.33 + 12.);
+        let moving = self.demo && self.speed > 0;
+        let jump_progress = self.jump_demo.map_or(1., |start| (t - start) / 0.55);
+        let jumping = (0. ..1.).contains(&jump_progress);
+        if moving || jumping {
+            ui.ctx().request_repaint_after(Duration::from_millis(32));
+        }
+        let mut labels = Vec::new();
+        for (i, name) in DEMO_NAMES
+            .iter()
+            .take(self.limit.min(6) as usize)
+            .enumerate()
+        {
+            let style = if self.style < 0 {
+                i % self.textures.len()
+            } else {
+                self.style as usize
+            };
+            let travel = self.distance * 0.62 / width * (0.9 + (i % 3) as f32 * 0.12);
+            let phase = (i as f32 * 0.37 + 0.15 + travel).rem_euclid(2.);
+            let x = space.center().x + ((1. - (phase - 1.).abs()) - 0.5) * width;
+            let jump = if jumping && i == 0 {
+                (jump_progress as f32 * std::f32::consts::PI).sin() * size * 0.72
+            } else {
+                0.
+            };
+            let frame = (self.distance / 8. + i as f32) as usize % 2;
+            let height = size * 18. / 16.;
+            let rect = Rect::from_min_size(
+                pos2(x - size / 2., ground - height - jump),
+                vec2(size, height),
+            );
+            p.add(Shape::ellipse_filled(
+                pos2(x, ground),
+                vec2(size * 0.27, 2.),
+                Color32::from_black_alpha(65),
+            ));
+            let uv = if phase < 1. {
+                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.))
+            } else {
+                Rect {
+                    min: pos2(1., 0.),
+                    max: pos2(0., 1.),
+                }
+            };
+            p.image(self.textures[style][frame].id(), rect, uv, Color32::WHITE);
+            if self.names {
+                labels.push((
+                    rect.center_top(),
+                    p.layout_no_wrap((*name).into(), FontId::proportional(11.), Color32::WHITE),
+                ));
+            }
+        }
+        let mut occupied: Vec<Rect> = Vec::new();
+        for (anchor, galley) in labels {
+            let origin = pos2(
+                (anchor.x - galley.size().x / 2.)
+                    .clamp(space.left() + 1., space.right() - galley.size().x - 1.),
+                anchor.y - galley.size().y - 3.,
+            );
+            let mut label = Rect::from_min_size(origin, galley.size()).expand(1.5);
+            while occupied.iter().any(|other| other.intersects(label)) {
+                label = label.translate(vec2(0., -label.height() - 2.));
+            }
+            if label.top() >= space.top() {
+                p.rect_filled(label, 3., Color32::from_black_alpha(140));
+                p.galley(label.min + Vec2::splat(1.5), galley, Color32::WHITE);
+                occupied.push(label);
+            }
+        }
+        ui.label("В OBS фон прозрачный. Персонаж появляется после сообщения в чате Twitch.");
+    }
+}
+
+impl Panel {
+    pub fn viewer_overlay(&mut self, ui: &mut Ui) -> Result<()> {
+        ui.label(bold("Персонажи зрителей", 29.));
+        let specs: Value = serde_json::from_str(SPRITES)?;
+        self.viewers.load_textures(ui.ctx(), &specs);
+        let mut export = false;
+        let mut save = false;
+        ui.columns(2, |cols| {
+            card(&cols[0]).show(&mut cols[0], |ui| {
+                ui.set_width(ui.available_width());
+                self.viewers.preview(ui);
+            });
+            card(&cols[1]).show(&mut cols[1], |ui| {
+                ui.set_width(ui.available_width());
+                let v = &mut self.viewers;
+                ui.label(bold("Внешний вид", 18.));
+                ui.horizontal_wrapped(|ui| {
+                    ui.selectable_value(&mut v.style, -1, "Вперемешку");
+                    for (i, sprite) in list(&specs).iter().enumerate() {
+                        ui.selectable_value(&mut v.style, i as i64, text(&sprite["name"]));
+                    }
+                });
+                ui.spacing_mut().slider_width = (ui.available_width() - 151.).clamp(50., 150.);
+                ui.add(Slider::new(&mut v.size, 32..=120).text("Размер, px"));
+                ui.add(Slider::new(&mut v.speed, 0..=180).text("Скорость, px/с"));
+                ui.add(Slider::new(&mut v.floor, 0..=160).text("Отступ снизу, px"));
+                ui.add(Slider::new(&mut v.limit, 1..=50).text("Персонажей"));
+                ui.add(Slider::new(&mut v.ttl, 0..=3600).text("Без чата, с"));
+                ui.label("0 с — зритель остаётся, пока его не вытеснит лимит.");
+                ui.checkbox(&mut v.names, "Ники над персонажами");
+                ui.checkbox(&mut v.jumps, "Прыжки по команде !прыжок");
+                ui.collapsing("Подключение Streamer.bot", |ui| {
+                    ui.add(TextEdit::singleline(&mut v.url).hint_text("ws://127.0.0.1:8080/"));
+                    ui.add(
+                        TextEdit::singleline(&mut self.password)
+                            .password(true)
+                            .hint_text("Пароль для файла OBS"),
+                    );
+                    if !self.password.is_empty() {
+                        ui.label("Пароль попадёт в HTML. Храните файл локально.");
+                    }
+                });
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    save = ui.button("Сохранить").clicked();
+                    export = action(ui, "Оверлей для OBS");
+                });
+            });
+        });
+        ui.label("Добавьте в OBS источник «Браузер», включите «Локальный файл» и выберите obs-viewers.html. Размер источника задайте по размеру сцены.");
+        if save || export {
+            let cfg = self.viewers.config();
+            let url = url::Url::parse(text(&cfg["url"]))?;
+            anyhow::ensure!(
+                matches!(url.scheme(), "ws" | "wss") && url.host_str().is_some(),
+                "Укажите адрес WebSocket Streamer.bot"
+            );
+            services::save(&self.dir.join("viewers.json"), &cfg)?;
+            self.error = "Настройки сохранены".into();
+            if export {
+                let mut cfg = cfg;
+                cfg["password"] = json!(self.password);
+                let overlay = include_str!("../assets/viewers.html")
+                    .replace("__STREAMERBOT__", include_str!("../assets/streamerbot.js"))
+                    .replace("__SPRITES__", SPRITES)
+                    .replace("__SETTINGS__", &cfg.to_string().replace('<', "\\u003c"));
+                self.output("obs-viewers.html", overlay)?;
+            }
+        }
+        Ok(())
+    }
+}

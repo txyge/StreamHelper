@@ -1,0 +1,89 @@
+[
+  {
+    "name": "Котики",
+    "palette": {"x":"#182232","a":"#f2a66f","b":"#b95e55","c":"#ffe0b0","d":"#fff2dc","e":"#ff8b89","h":"#ffffff"},
+    "body": [
+      "....xx.....xx...",
+      "...xaax...xaax..",
+      "...xaabxxxbaax..",
+      "...xaaacccaaax..",
+      "..xaaaacccaaaax.",
+      "..xaaxcccccxaax.",
+      "..xahxcccccxaax.",
+      "..xaccceccecax..",
+      "...xccaecacxx...",
+      "....xxcccxx..xx.",
+      "....xaacaax.xabx",
+      "...xaaaacaaxxax.",
+      "...xaaacccaaax..",
+      "...xxaaacaaxx..."
+    ],
+    "feet": [["....xaax.xaax...","....xxxx.xxxx..."],["...xaax...xaax..","...xxxx...xxxx.."]],
+    "footY":14
+  },
+  {
+    "name": "Роботы",
+    "palette": {"x":"#20253d","a":"#9d90e6","b":"#6959a8","c":"#cfc2ff","d":"#60e8d8","e":"#365774","h":"#fbebff"},
+    "body": [
+      ".......xx.......",
+      ".......xh.......",
+      "......xax.......",
+      "...xxxxxxxxxx...",
+      "..xcaaaaaaaabx..",
+      ".xxcaeeeeeabxx..",
+      ".xdcxededeabdx..",
+      ".xdcxeeeeexbdx..",
+      "..xxaaaaaaabx...",
+      "...xxxxxxxxx....",
+      "...xaccdcaax....",
+      "..xxaccccaaxx...",
+      "..xaaxaaabxaax..",
+      "...xxxxxxxxxx..."
+    ],
+    "feet": [["....xax..xax....","....xcc..xcc....","....xxx..xxx...."],["...xax....xax...","...xcc....xcc...","...xxx....xxx..."]],
+    "footY":14
+  },
+  {
+    "name": "Лесные духи",
+    "palette": {"x":"#20352f","a":"#88d0a6","b":"#479b80","c":"#d4f4aa","d":"#f6ffe4","e":"#f4afad","h":"#ecde83"},
+    "body": [
+      "......xx...hx...",
+      ".....xccxxxhx...",
+      ".....xcaaaxxx...",
+      "......xaax......",
+      "....xxxabxxx....",
+      "...xacaaaabbx...",
+      "..xcaaaacaaabx..",
+      "..xaaaxcxxaabx..",
+      "..xaadxcdxaabx..",
+      "..xaceccceabbx..",
+      "...xccccaabbx...",
+      "...xxaaabbbxx...",
+      "....xxxxxxx....."
+    ],
+    "feet": [["....xbc.xbc.....","....xxx.xxx....."],["...xbc...xbc....","...xxx...xxx...."]],
+    "footY":13
+  },
+  {
+    "name": "Космонавты",
+    "palette": {"x":"#292343","a":"#e6e9f4","b":"#a5accf","c":"#665caa","d":"#fff1c4","e":"#f5a369","h":"#aef3ff"},
+    "body": [
+      ".....xxxxxx.....",
+      "....xaaaaabx....",
+      "...xaaacccabx...",
+      "...xaahccccbx...",
+      "...xahhccccbx...",
+      "...xaccddccbx...",
+      "....xcccccbx....",
+      ".....xxxxxx.....",
+      "....xaaaaabxx...",
+      "...xxaadbaabx...",
+      "...xaxaaeaabx...",
+      "...xaxaaaabxx...",
+      "....xxaabbx.....",
+      ".....xxxxxx....."
+    ],
+    "feet": [["....xax.xbx.....","....xaa.xbe.....","....xxx.xxx....."],["...xax...xbx....","...xaa...xbe....","...xxx...xxx...."]],
+    "footY":14
+  }
+]

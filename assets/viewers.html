@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Персонажи зрителей · StreamHelper</title>
+  <style>
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
+    canvas { display: block; width: 100%; height: 100%; }
+  </style>
+</head>
+<body>
+<canvas id="scene" aria-label="Персонажи зрителей"></canvas>
+<script>
+__STREAMERBOT__
+
+const config = __SETTINGS__;
+const sprites = __SPRITES__;
+const canvas = document.getElementById('scene');
+const ctx = canvas.getContext('2d');
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const viewers = new Map();
+const bounded = (value, min, max, fallback) => Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
+const size = bounded(config.size, 32, 120, 64);
+const capacity = Math.floor(bounded(config.limit, 1, 50, 20));
+const speed = bounded(config.speed, 0, 180, 62);
+const floor = bounded(config.floor, 0, 160, 16);
+const ttl = bounded(config.ttl, 0, 3600, 300) * 1000;
+const frames = sprites.map(({palette, body, feet, footY}) => feet.map(legs => {
+  const sprite = document.createElement('canvas');
+  sprite.width = 16;
+  sprite.height = 18;
+  const pixels = sprite.getContext('2d');
+  const paint = (rows, offset) => rows.forEach((row, y) => Array.from(row).forEach((key, x) => {
+    if (!palette[key]) return;
+    pixels.fillStyle = palette[key];
+    pixels.fillRect(x, y + offset, 1, 1);
+  }));
+  paint(body, 0);
+  paint(legs, footY);
+  return sprite;
+}));
+
+function hash(key) {
+  let n = 2166136261;
+  for (const char of key) n = Math.imul(n ^ char.codePointAt(0), 16777619);
+  return n >>> 0;
+}
+
+let frame = 0;
+let wakeTimer = 0;
+let width = 0;
+let height = 0;
+let lastTime = 0;
+function wake() {
+  clearTimeout(wakeTimer);
+  if (!frame) frame = requestAnimationFrame(draw);
+}
+
+function showViewer(id, name, jump, now = performance.now()) {
+  const key = String(id).trim().toLowerCase();
+  if (!key) return;
+  let viewer = viewers.get(key);
+  if (!viewer) {
+    if (viewers.size >= capacity) {
+      // Keep recently active viewers when the bottom of the scene is full.
+      const oldest = [...viewers].reduce((a, b) => a[1].seen <= b[1].seen ? a : b);
+      viewers.delete(oldest[0]);
+    }
+    const seed = hash(key);
+    viewer = {
+      style: config.style < 0 ? seed % frames.length : (frames[config.style] ? config.style : 0),
+      x: (seed % 1000) / 1000,
+      direction: seed % 2 ? 1 : -1,
+      pace: 0.75 + ((seed >>> 4) % 70) / 100,
+      phase: (seed >>> 8) % 30,
+      born: now,
+      jump: -Infinity,
+    };
+    viewers.set(key, viewer);
+  }
+  viewer.name = [...String(name)].slice(0, 28).join('');
+  viewer.seen = now;
+  if (jump && now - viewer.jump >= 550) viewer.jump = now;
+  wake();
+}
+
+function receiveViewer(packet) {
+  if (packet.event?.source !== 'Twitch' || packet.event.type !== 'ChatMessage') return;
+  const data = packet.data;
+  if (!data || data.isTest || data.isFromSharedChatGuest) return;
+  const legacy = typeof data.message === 'object' && data.message ? data.message : {};
+  const user = data.user ?? legacy.user ?? {};
+  const name = user.name || user.displayName || legacy.displayName || legacy.username || user.login;
+  if (typeof name !== 'string' || !name.trim()) return;
+  const key = user.id || user.login || legacy.userId || name;
+  const text = data.text ?? legacy.text ?? legacy.message ?? data.message;
+  const jump = config.jumps && typeof text === 'string' && /^!прыжок(?:\s|$)/iu.test(text.trim());
+  showViewer(key, name, jump);
+}
+
+function draw(time) {
+  frame = 0;
+  const dt = lastTime ? Math.min((time - lastTime) / 1000, 0.04) : 0;
+  lastTime = time;
+  ctx.clearRect(0, 0, width, height);
+  if (width <= 0 || height <= 0) return;
+  const scale = size / 16;
+  const margin = Math.min(width / 2, Math.max(size * .65, config.names ? 50 : 0));
+  const track = Math.max(1, width - margin * 2);
+  const ground = Math.max(0, height - floor);
+  const moving = !reducedMotion.matches && speed > 0;
+  let needsFrame = moving;
+  let nextWake = Infinity;
+  const labels = [];
+  const fontSize = Math.max(11, Math.round(size * .22));
+  ctx.imageSmoothingEnabled = false;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  ctx.lineJoin = 'round';
+  ctx.font = '600 ' + fontSize + 'px Segoe UI, sans-serif';
+
+  for (const [id, viewer] of viewers) {
+    const age = time - viewer.seen;
+    if (ttl && age >= ttl) {
+      viewers.delete(id);
+      continue;
+    }
+    if (moving) {
+      viewer.x += viewer.direction * viewer.pace * speed * dt / track;
+      if (viewer.x <= 0 || viewer.x >= 1) {
+        viewer.x = Math.min(1, Math.max(0, viewer.x));
+        viewer.direction = viewer.x === 0 ? 1 : -1;
+      }
+    }
+    const x = Math.round(margin + track * viewer.x);
+    const step = moving ? time / (110 * 62 / Math.max(25, speed)) + viewer.phase : 0;
+    const hop = time - viewer.jump;
+    const jumping = hop >= 0 && hop < 550;
+    const jump = !reducedMotion.matches && jumping ? Math.sin(Math.PI * hop / 550) * size * .72 : 0;
+    if (!reducedMotion.matches && (time - viewer.born < 220 || jumping ||
+      (ttl && ttl - age <= 450))) needsFrame = true;
+    if (ttl) nextWake = Math.min(nextWake, ttl - age - (reducedMotion.matches ? 0 : 450));
+    const bob = moving ? Math.abs(Math.sin(step * Math.PI / 2)) * scale * .55 : 0;
+    const art = frames[viewer.style][Math.floor(step) % 2];
+    const y = Math.round(ground - art.height * scale - jump - bob);
+    ctx.globalAlpha = reducedMotion.matches ? 1 : Math.max(0, Math.min(1,
+      (time - viewer.born) / 220, ttl ? (ttl - age) / 450 : 1));
+    ctx.beginPath();
+    ctx.fillStyle = 'rgba(0,0,0,.24)';
+    ctx.ellipse(x, ground, size * .29, Math.max(2, scale * .6), 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(viewer.direction, 1);
+    ctx.drawImage(art, -size / 2, 0, size, art.height * scale);
+    ctx.restore();
+    if (config.names && viewer.name) labels.push({name: viewer.name, x, y: y - 4, alpha: ctx.globalAlpha});
+  }
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#131826';
+  ctx.fillStyle = '#fff';
+  const placed = [];
+  for (const {name, x, y, alpha} of labels) {
+    if (alpha <= 0) continue;
+    const half = Math.min(margin * .95, ctx.measureText(name).width / 2) + 2;
+    let baseline = y;
+    while (baseline >= fontSize && placed.some(label =>
+      Math.abs(label.x - x) < label.half + half && Math.abs(label.y - baseline) < fontSize + 2)) {
+      baseline -= fontSize + 3;
+    }
+    if (baseline < fontSize) continue;
+    placed.push({x, y: baseline, half});
+    ctx.globalAlpha = alpha;
+    ctx.strokeText(name, x, baseline, margin * 1.9);
+    ctx.fillText(name, x, baseline, margin * 1.9);
+  }
+  ctx.globalAlpha = 1;
+  if (viewers.size && needsFrame) wake();
+  else {
+    lastTime = 0;
+    if (viewers.size && Number.isFinite(nextWake)) wakeTimer = setTimeout(wake, Math.max(1, nextWake));
+  }
+}
+
+new ResizeObserver(() => {
+  width = canvas.clientWidth;
+  height = canvas.clientHeight;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(width * dpr);
+  canvas.height = Math.round(height * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  wake();
+}).observe(canvas);
+reducedMotion.addEventListener('change', wake);
+connectStreamerBot(config.url, config.password, receiveViewer, undefined, ['ChatMessage']);
+</script>
+</body>
+</html>

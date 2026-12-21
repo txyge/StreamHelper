@@ -225,6 +225,21 @@ pub fn icon(ui: &Ui, center: Pos2, index: usize, color: Color32) {
             line(0., 0., 0., -5.);
             line(0., 0., 4., 2.);
         }
+        6 => {
+            let square = |x: f32, y: f32, w: f32, h: f32| {
+                p.rect_filled(
+                    Rect::from_min_size(center + vec2(x, y), vec2(w, h)),
+                    0.,
+                    color,
+                );
+            };
+            square(-4., -7., 8., 6.);
+            square(-3., 0., 6., 4.);
+            square(-6., 1., 2., 3.);
+            square(4., 1., 2., 3.);
+            square(-3., 4., 2., 3.);
+            square(1., 4., 2., 3.);
+        }
         _ => {
             for (i, y) in [-3., 4., -1.].iter().enumerate() {
                 let x = i as f32 * 6. - 6.;

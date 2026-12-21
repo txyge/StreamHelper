@@ -330,6 +330,7 @@ impl Panel {
             let mut cfg = self.settings.clone();
             cfg["password"] = json!(self.password);
             let body = include_str!("../assets/overlay.html")
+                .replace("__STREAMERBOT__", include_str!("../assets/streamerbot.js"))
                 .replace("__SETTINGS__", &cfg.to_string().replace('<', "\\u003c"));
             self.output("obs-chat.html", body)?;
         }
@@ -399,6 +400,7 @@ impl eframe::App for Panel {
                                 ui.label(bold("Чат для OBS", 29.));
                                 self.editor(ui)
                             }
+                            Screen::Viewers => self.viewer_overlay(ui),
                             Screen::Report => {
                                 ui.heading("Итог трансляции");
                                 self.summary(ui)

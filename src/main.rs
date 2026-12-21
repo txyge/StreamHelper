@@ -5,6 +5,7 @@ mod editor;
 use design::*;
 mod db;
 mod services;
+mod viewers;
 mod views;
 use anyhow::Result;
 use db::*;
@@ -109,7 +110,9 @@ fn main() -> Result<()> {
         .err()
         .map(ToString::to_string)
         .unwrap_or_default();
+    let viewers = viewers::ViewerSettings::load(&dir, text(&settings["url"]));
     let app = Panel {
+        viewers,
         dir,
         port,
         db,
@@ -170,11 +173,13 @@ enum Screen {
     Guide,
     Dashboard,
     Chat,
+    Viewers,
     Connections,
     Report,
 }
 struct Panel {
     dir: PathBuf,
+    viewers: viewers::ViewerSettings,
     port: u16,
     db: Connection,
     rx: mpsc::Receiver<Event>,
@@ -299,6 +304,7 @@ impl Panel {
                     (Screen::Report, "Итог эфира"),
                     (Screen::Chat, "Чат для OBS"),
                     (Screen::Connections, "Подключения"),
+                    (Screen::Viewers, "Персонажи зрителей"),
                 ]
                 .into_iter()
                 .enumerate()
@@ -315,7 +321,12 @@ impl Panel {
                     };
                     ui.painter().rect_filled(rect, 9., fill);
                     let fg = if active { GREEN } else { rgb(202, 224, 216) };
-                    icon(ui, rect.left_center() + vec2(21., 0.), i, fg);
+                    icon(
+                        ui,
+                        rect.left_center() + vec2(21., 0.),
+                        if page == Screen::Viewers { 6 } else { i },
+                        fg,
+                    );
                     ui.painter().text(
                         rect.left_center() + vec2(42., 0.),
                         Align2::LEFT_CENTER,
