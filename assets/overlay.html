@@ -32,7 +32,7 @@
     gap: .57em; padding: var(--chat-top-inset) 22px 22px;
   }
   .chat-stream[data-style=crystal] .chat-message {
-    position: relative; isolation: isolate; width: min(100%, 23em);
+    position: relative; isolation: isolate;
     padding: .48em .94em .54em 2.45em; border: 0;
     background: transparent; line-height: 1.28; transform-origin: left top;
   }
@@ -132,7 +132,8 @@
     color: color-mix(in srgb, var(--chat-name) 45%, var(--chat-text));
   }
   .chat-stream[data-style=ice] .chat-name::before { content: "● "; }
-  .chat-stream .chat-message { max-width: var(--chat-width); }
+  .chat-stream .chat-message { width: fit-content; max-width: var(--chat-width, 96%); }
+  .chat-stream[data-width-mode=fixed] .chat-message { width: var(--chat-width, 96%); }
   .chat-stream .chat-message .chat-author { font-size: var(--chat-nickSize); }
   .chat-stream[data-stack=true] .chat-body { display: block; }
   .chat-stream[data-stack=false] .chat-message :is(.chat-author,.chat-body) { display: inline; }
@@ -301,6 +302,9 @@ function createChat(root, settings) {
     while (rows.length && (rows.length > limit ||
       (config.ttl && now - rows[0].received >= config.ttl * 1000))) remove(0);
     const style = getComputedStyle(root);
+    const contentWidth = root.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const widthRatio = Math.max(0.45, Math.min(1, (Number(config.width) || 96) / 100));
+    root.style.setProperty('--chat-width', Math.max(1, contentWidth * widthRatio) + 'px');
     const available = root.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
     const gap = Number(config.gap) || 0;
     root.style.setProperty('--chat-fit', '1');
@@ -340,7 +344,7 @@ function createChat(root, settings) {
     root.dataset.stack = next.stacked;
     root.dataset.motion = next.motion;
     root.style.gap = next.gap + 'px';
-    root.style.setProperty('--chat-width', next.width + '%');
+    root.dataset.widthMode = next.widthMode === 'fixed' ? 'fixed' : 'content';
     root.style.setProperty('--chat-nickSize', next.nickSize + '%');
     const alpha = Math.round(next.opacity * 2.55).toString(16).padStart(2, '0');
     const vars = { text: next.text, accent: next.accent, background: next.background + alpha, glow: next.accent + '44', size: `${next.size}px`, radius: `${next.radius}px` };

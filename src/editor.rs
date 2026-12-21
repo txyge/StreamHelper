@@ -229,7 +229,19 @@ impl Panel {
                     ui.selectable_value(&mut cfg["align"], json!("left"), "Слева");
                     ui.selectable_value(&mut cfg["align"], json!("right"), "Справа");
                 });
-                slider(ui, cfg, "width", "Ширина, %", 45, 100);
+                choices(
+                    ui,
+                    cfg,
+                    "widthMode",
+                    "Ширина плашек",
+                    &[("content", "По тексту"), ("fixed", "Одинаковая")],
+                );
+                let width_label = if cfg["widthMode"] == "fixed" {
+                    "Ширина, %"
+                } else {
+                    "Макс. ширина, %"
+                };
+                slider(ui, cfg, "width", width_label, 45, 100);
                 slider(ui, cfg, "gap", "Интервал, px", 0, 32);
                 slider(ui, cfg, "limit", "Лимит сообщений", 1, 40);
                 let mut fit_height = cfg["fitHeight"] != false;
@@ -420,6 +432,11 @@ impl Panel {
                     };
                     let galley = message_layout(ui, cfg, line, max_width);
                     let mut size = galley.size() + vec2(message_padding(style), 15.);
+                    size.x = if cfg["widthMode"] == "fixed" {
+                        max_width
+                    } else {
+                        size.x.min(max_width)
+                    };
                     if style == "crystal" {
                         size.y = size.y.max(42.);
                     }

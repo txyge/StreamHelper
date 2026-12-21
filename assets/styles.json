@@ -19,6 +19,7 @@
     "url": "ws://127.0.0.1:8080/",
     "gap": 10,
     "width": 96,
+    "widthMode": "content",
     "nickSize": 87,
     "motion": "auto",
     "stacked": true,
