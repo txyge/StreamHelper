@@ -231,7 +231,17 @@ impl Panel {
                 });
                 slider(ui, cfg, "width", "Ширина, %", 45, 100);
                 slider(ui, cfg, "gap", "Интервал, px", 0, 32);
-                slider(ui, cfg, "limit", "Сообщений", 1, 40);
+                slider(ui, cfg, "limit", "Лимит сообщений", 1, 40);
+                let mut fit_height = cfg["fitHeight"] != false;
+                if ui
+                    .checkbox(&mut fit_height, "Уместить чат по высоте")
+                    .changed()
+                {
+                    cfg["fitHeight"] = json!(fit_height);
+                }
+                if !fit_height {
+                    ui.label("Если места не хватит, чат покажет меньше сообщений. Увеличьте высоту источника в OBS.");
+                }
                 slider(ui, cfg, "ttl", "Скрыть через, с", 0, 300);
                 ui.label("При 0 с сообщения остаются до вытеснения новыми.");
             }
@@ -315,8 +325,32 @@ impl Panel {
         if !self.demo {
             ui.label(&self.bot);
         }
+        let limit = self.settings["limit"].as_u64().unwrap_or(8).clamp(1, 40) as usize;
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("+ Сообщение").clicked() {
+                self.demo = true;
+                self.samples += 1;
+                self.demo_arrival = Some(now());
+            }
+            if ui.button("Заполнить до лимита").clicked() {
+                self.demo = true;
+                self.samples = limit;
+                self.demo_arrival = None;
+                self.preview_motion = PreviewMotion::default();
+            }
+            if ui.button("Очистить").clicked() {
+                if self.demo {
+                    self.samples = 0;
+                    self.demo_arrival = None;
+                    self.preview_motion = PreviewMotion::default();
+                } else {
+                    self.chat.clear();
+                }
+            }
+        });
         let cfg = &self.settings;
         let mut next = Vec::new();
+        let mut zoom = 1.;
         let timestamp = now();
         let base = [rgb(22, 25, 42), rgb(222, 228, 238), rgb(44, 63, 69)][self.stage];
         Frame::new()
@@ -355,67 +389,85 @@ impl Panel {
                 } else {
                     self.chat.len()
                 };
-                let limit = cfg["limit"].as_u64().unwrap_or(8) as usize;
                 let gap = cfg["gap"].as_f64().unwrap_or(10.) as f32;
                 let max_width = w * cfg["width"].as_f64().unwrap_or(96.) as f32 / 100.;
-                ui.allocate_ui_with_layout(
-                    area.size(),
-                    Layout::bottom_up(if cfg["align"] == "right" {
-                        Align::Max
+                let style = text(&cfg["style"]);
+                let ttl = cfg["ttl"].as_f64().unwrap_or(0.);
+                let mut measured = Vec::new();
+                for i in (0..count).rev().take(limit) {
+                    let example;
+                    let line = if self.demo {
+                        let (nick, body) = EXAMPLES[i % EXAMPLES.len()];
+                        example = ChatLine {
+                            nick: nick.into(),
+                            body: body.into(),
+                            color: Some(
+                                [rgb(197, 159, 255), rgb(85, 201, 178), rgb(255, 154, 108)][i % 3],
+                            ),
+                            received: timestamp,
+                        };
+                        &example
                     } else {
-                        Align::Min
-                    }),
-                    |ui| {
-                        ui.set_clip_rect(ui.clip_rect().intersect(area));
-                        ui.spacing_mut().item_spacing.y = gap;
-                        for i in (0..count).rev().take(limit) {
-                            let example;
-                            let line = if self.demo {
-                                let (nick, body) = EXAMPLES[i % EXAMPLES.len()];
-                                example = ChatLine {
-                                    nick: nick.into(),
-                                    body: body.into(),
-                                    color: Some(
-                                        [rgb(197, 159, 255), rgb(85, 201, 178), rgb(255, 154, 108)]
-                                            [i % 3],
-                                    ),
-                                    received: now(),
-                                };
-                                &example
-                            } else {
-                                let ttl = cfg["ttl"].as_f64().unwrap_or(0.);
-                                if ttl > 0. && now() - self.chat[i].received >= ttl {
-                                    break;
-                                }
-                                &self.chat[i]
-                            };
-                            let start = if self.demo {
-                                (i + 1 == count).then_some(self.demo_arrival).flatten()
-                            } else {
-                                Some(line.received)
-                            };
-                            let galley = message_layout(ui, cfg, line, max_width);
-                            let style = text(&cfg["style"]);
-                            let mut size = galley.size() + vec2(message_padding(style), 15.);
-                            if style == "crystal" {
-                                size.y = size.y.max(42.);
-                            }
-                            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-                            if !next.is_empty() && rect.top() < area.top() - 1. {
-                                break;
-                            }
-                            let key = if self.demo {
-                                i
-                            } else {
-                                self.chat_count - self.chat.len() + i
-                            };
-                            next.push((key, rect, galley, start));
+                        if ttl > 0. && timestamp - self.chat[i].received >= ttl {
+                            break;
                         }
-                    },
-                );
+                        &self.chat[i]
+                    };
+                    let start = if self.demo {
+                        (i + 1 == count).then_some(self.demo_arrival).flatten()
+                    } else {
+                        Some(line.received)
+                    };
+                    let galley = message_layout(ui, cfg, line, max_width);
+                    let mut size = galley.size() + vec2(message_padding(style), 15.);
+                    if style == "crystal" {
+                        size.y = size.y.max(42.);
+                    }
+                    let key = if self.demo {
+                        i
+                    } else {
+                        self.chat_count - self.chat.len() + i
+                    };
+                    measured.push((key, size, galley, start));
+                }
+
+                let total = measured.iter().map(|(_, size, _, _)| size.y).sum::<f32>()
+                    + gap * measured.len().saturating_sub(1) as f32;
+                if cfg["fitHeight"] != false && total > area.height() {
+                    zoom = area.height() / total;
+                }
+
+                ui.allocate_exact_size(area.size(), Sense::hover());
+                let mut bottom = area.bottom();
+                for (key, size, galley, start) in measured {
+                    let size = size * zoom;
+                    let top = bottom - size.y;
+                    if !next.is_empty() && top < area.top() - 0.1 {
+                        break;
+                    }
+                    let left = if cfg["align"] == "right" {
+                        area.right() - size.x
+                    } else {
+                        area.left()
+                    };
+                    next.push((
+                        key,
+                        Rect::from_min_size(pos2(left, top), size),
+                        galley,
+                        start,
+                    ));
+                    bottom = top - gap * zoom;
+                }
                 let painter = ui.painter().with_clip_rect(area);
-                self.preview_motion
-                    .paint(ui.ctx(), &painter, cfg, self.demo, timestamp, next);
+                self.preview_motion.paint(
+                    ui.ctx(),
+                    &painter,
+                    cfg,
+                    self.demo,
+                    timestamp,
+                    zoom,
+                    next,
+                );
             });
         ui.horizontal_wrapped(|ui| {
             for (idx, label) in ["Тёмный", "Светлый", "Сетка"].iter().enumerate()
@@ -423,23 +475,12 @@ impl Panel {
                 ui.selectable_value(&mut self.stage, idx, *label);
             }
         });
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("+ Сообщение").clicked() {
-                self.demo = true;
-                self.samples += 1;
-                self.demo_arrival = Some(now());
-                ui.ctx().request_repaint();
-            }
-            if ui.button("Очистить").clicked() {
-                if self.demo {
-                    self.samples = 0;
-                    self.demo_arrival = None;
-                    self.preview_motion = PreviewMotion::default();
-                } else {
-                    self.chat.clear();
-                }
-            }
-        });
+        ui.label(format!(
+            "На экране: {} из {} · масштаб {:.0}%",
+            self.preview_motion.rows.len(),
+            limit,
+            zoom * 100.
+        ));
         ui.label("Добавьте несколько сообщений, чтобы проверить сдвиг и уход.");
     }
 }
@@ -771,13 +812,14 @@ struct PreviewRow {
     origin: Vec2,
     moved: f64,
     visible: Rect,
+    zoom: f32,
     galley: std::sync::Arc<Galley>,
 }
 #[derive(Default)]
 pub struct PreviewMotion {
     demo: bool,
     rows: Vec<PreviewRow>,
-    leaving: Vec<(Rect, std::sync::Arc<Galley>, f64)>,
+    leaving: Vec<(Rect, std::sync::Arc<Galley>, f64, f32)>,
 }
 impl PreviewMotion {
     fn paint(
@@ -787,6 +829,7 @@ impl PreviewMotion {
         cfg: &Value,
         demo: bool,
         t: f64,
+        zoom: f32,
         next: Vec<LayoutRow>,
     ) {
         if self.demo != demo {
@@ -802,20 +845,21 @@ impl PreviewMotion {
                 if !next.iter().any(|(key, ..)| *key == row.key)
                     && row.visible.intersects(p.clip_rect())
                 {
-                    self.leaving.push((row.visible, row.galley.clone(), t));
+                    self.leaving
+                        .push((row.visible, row.galley.clone(), t, row.zoom));
                 }
             }
         }
         self.leaving
-            .retain(|(_, _, start)| exit_mode != "none" && t - start < exit);
+            .retain(|(_, _, start, _)| exit_mode != "none" && t - start < exit);
         if self.leaving.len() > 40 {
             self.leaving.drain(..self.leaving.len() - 40);
         }
         let mut active = !self.leaving.is_empty();
-        for (rect, galley, start) in &self.leaving {
+        for (rect, galley, start, zoom) in &self.leaving {
             let q = progress(cfg, t - start, exit);
             let d = cfg["motionDistance"].as_f64().unwrap_or(36.) as f32;
-            let motion = Arrival {
+            let mut motion = Arrival {
                 opacity: 1. - q,
                 scale: if exit_mode == "shrink" {
                     1. - 0.32 * q
@@ -832,7 +876,9 @@ impl PreviewMotion {
                 ),
                 active: true,
             };
-            paint_message(p, cfg, galley.clone(), *rect, motion);
+            let original_size = Rect::from_center_size(rect.center(), rect.size() / *zoom);
+            motion.scale *= *zoom;
+            paint_message(p, cfg, galley.clone(), original_size, motion);
         }
         let mut updated = Vec::with_capacity(next.len());
         for (key, target, galley, start) in next {
@@ -854,13 +900,16 @@ impl PreviewMotion {
             }
             let visible = target.translate(motion.shift);
             active |= relocating || motion.active;
-            paint_message(p, cfg, galley.clone(), target, motion);
+            let original_size = Rect::from_center_size(target.center(), target.size() / zoom);
+            motion.scale *= zoom;
+            paint_message(p, cfg, galley.clone(), original_size, motion);
             updated.push(PreviewRow {
                 key,
                 target,
                 origin,
                 moved,
                 visible,
+                zoom,
                 galley,
             });
         }

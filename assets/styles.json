@@ -9,6 +9,7 @@
     "font": "default",
     "size": 18,
     "limit": 8,
+    "fitHeight": true,
     "ttl": 0,
     "align": "left",
     "nickColors": true,

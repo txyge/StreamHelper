@@ -22,6 +22,7 @@
   .chat-stream[data-font=script] { --chat-message-font: "Chat Cyrillic Script", "Segoe UI", "Cambria Math", sans-serif; }
   .chat-stream[data-align=right] { align-items: flex-end; }
   .chat-message { box-sizing: border-box; flex: none; width: fit-content; max-width: 100%; padding: .48em .73em; border-radius: var(--chat-radius); overflow-wrap: anywhere; white-space: pre-wrap; background: var(--chat-background); border-left: 3px solid var(--chat-accent); transform-origin: left top; }
+  .chat-message { zoom: var(--chat-fit, 1); }
   .chat-body { font-family: var(--chat-message-font, inherit); }
   .chat-stream[data-align=right] .chat-message { transform-origin: right top; border-left: 0; border-right: 3px solid var(--chat-accent); }
   .chat-stream[data-style=caption] .chat-message { border: 0; border-radius: 0; padding: .2em .35em; background: transparent; text-shadow: 0 1px 3px #000, 0 0 7px #000; }
@@ -247,7 +248,7 @@ function createChat(root, settings) {
   const snapshot = () => motionEnabled() ? rows.map(row => {
     const style = getComputedStyle(row.element);
     const m = style.transform === 'none' ? null : new DOMMatrixReadOnly(style.transform);
-    return { row, bounds: row.element.getBoundingClientRect(), sx: m?.a ?? 1, sy: m?.d ?? 1, alpha: +style.opacity };
+    return { row, bounds: row.element.getBoundingClientRect(), sx: m?.a ?? 1, sy: m?.d ?? 1, alpha: +style.opacity, zoom: parseFloat(style.zoom) || 1 };
   }) : [];
 
   function remove(index) {
@@ -260,15 +261,18 @@ function createChat(root, settings) {
     if (!previous.length) return;
     const frame = root.getBoundingClientRect();
     const retained = new Set(rows);
-    for (const { row, bounds, sx, sy, alpha } of previous) {
+    for (const { row, bounds, sx, sy, alpha, zoom } of previous) {
       const el = row.element;
       row.motion?.cancel();
       if (retained.has(row)) {
         const to = el.getBoundingClientRect();
-        const dx = (config.align === 'right' ? bounds.right - to.right : bounds.left - to.left);
-        const dy = bounds.top - to.top;
-        if (+config.shiftMs > 0 && (Math.abs(dy) > .3 || Math.abs(dx) > .3 || alpha < 1 || sx !== 1 || sy !== 1)) {
-          row.motion = el.animate([pose(dy, dx, sx, sy, alpha), pose(0)], timing(config.shiftMs));
+        const currentZoom = parseFloat(getComputedStyle(el).zoom) || 1;
+        const dx = (config.align === 'right' ? bounds.right - to.right : bounds.left - to.left) / currentZoom;
+        const dy = (bounds.top - to.top) / currentZoom;
+        const scaleX = sx * zoom / currentZoom;
+        const scaleY = sy * zoom / currentZoom;
+        if (+config.shiftMs > 0 && (Math.abs(dy) > .3 || Math.abs(dx) > .3 || alpha < 1 || scaleX !== 1 || scaleY !== 1)) {
+          row.motion = el.animate([pose(dy, dx, scaleX, scaleY, alpha), pose(0)], timing(config.shiftMs));
         }
       } else if (config.exitMotion !== 'none' && +config.exitMs > 0 && bounds.bottom > frame.top && bounds.top < frame.bottom && alpha > 0) {
         const width = bounds.width / sx;
@@ -276,8 +280,9 @@ function createChat(root, settings) {
         el.classList.add('chat-leaving');
         el.setAttribute('aria-hidden', 'true');
         Object.assign(el.style, {
-          position: 'absolute', top: `${bounds.top - frame.top}px`, left: `${left - frame.left}px`,
-          width: `${width}px`, pointerEvents: 'none'
+          position: 'absolute', top: `${(bounds.top - frame.top) / zoom}px`,
+          left: `${(left - frame.left) / zoom}px`, width: `${width / zoom}px`,
+          zoom: String(zoom), pointerEvents: 'none'
         });
         root.append(el);
         const ghosts = root.querySelectorAll('.chat-leaving');
@@ -291,19 +296,32 @@ function createChat(root, settings) {
 
   function prune(previous = snapshot()) {
     clearTimeout(expiry);
-    const cutoff = root.clientHeight - parseFloat(getComputedStyle(root).paddingTop)
-      - parseFloat(getComputedStyle(root).paddingBottom);
-    const gap = parseFloat(getComputedStyle(root).rowGap) || 0;
-    let height = 0;
-    let first = rows.length;
-    for (let i = rows.length - 1; i >= 0; i--) {
-      height += rows[i].element.offsetHeight + (i < rows.length - 1 ? gap : 0);
-      if (i < rows.length - 1 && height > cutoff + 1) break;
-      first = i;
-    }
     const now = Date.now();
-    while (rows.length && (first-- > 0 || rows.length > config.limit ||
+    const limit = Math.max(1, Math.min(40, Number(config.limit) || 8));
+    while (rows.length && (rows.length > limit ||
       (config.ttl && now - rows[0].received >= config.ttl * 1000))) remove(0);
+    const style = getComputedStyle(root);
+    const available = root.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    const gap = Number(config.gap) || 0;
+    root.style.setProperty('--chat-fit', '1');
+    root.style.gap = gap + 'px';
+    if (config.fitHeight && rows.length && available > 0) {
+      // Measure at the configured size. Uniform zoom preserves the style and the message limit.
+      const total = rows.reduce((height, row) => height + row.element.offsetHeight, 0)
+        + (rows.length - 1) * gap;
+      const scale = total > available ? Math.max(1, available - 1) / total : 1;
+      root.style.setProperty('--chat-fit', String(scale));
+      root.style.gap = gap * scale + 'px';
+    } else if (available > 0) {
+      let height = 0;
+      let first = rows.length;
+      for (let i = rows.length - 1; i >= 0; i--) {
+        height += rows[i].element.offsetHeight + (i < rows.length - 1 ? gap : 0);
+        if (i < rows.length - 1 && height > available + 1) break;
+        first = i;
+      }
+      while (first-- > 0) remove(0);
+    }
     if (config.ttl && rows.length) expiry = setTimeout(prune, Math.max(1, rows[0].received + config.ttl * 1000 - now));
     rearrange(previous);
     root.dispatchEvent(new CustomEvent('chat-updated', { detail: rows.length }));
