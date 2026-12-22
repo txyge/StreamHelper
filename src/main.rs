@@ -307,16 +307,16 @@ impl Panel {
                     ui.label(bold("StreamHelper", 18.).color(Color32::WHITE));
                 });
                 ui.add_space(24.);
-                for (i, (page, label)) in [
-                    (Screen::Dashboard, "Панель эфира"),
-                    (Screen::Report, "Итог эфира"),
-                    (Screen::Chat, "Чат для OBS"),
-                    (Screen::Connections, "Подключения"),
-                    (Screen::Viewers, "Персонажи зрителей"),
-                ]
-                .into_iter()
-                .enumerate()
-                {
+                for (page, label, icon_index) in [
+                    (Screen::Dashboard, "Панель эфира", 0),
+                    (Screen::Report, "Итог эфира", 1),
+                    (Screen::Chat, "Чат для OBS", 2),
+                    (Screen::Viewers, "Персонажи зрителей", 6),
+                    (Screen::Connections, "Подключения", 3),
+                ] {
+                    if matches!(page, Screen::Chat | Screen::Connections) {
+                        ui.separator();
+                    }
                     let (rect, res) =
                         ui.allocate_exact_size(vec2(ui.available_width(), 43.), Sense::click());
                     let active = self.screen == page;
@@ -329,12 +329,7 @@ impl Panel {
                     };
                     ui.painter().rect_filled(rect, 9., fill);
                     let fg = if active { GREEN } else { rgb(202, 224, 216) };
-                    icon(
-                        ui,
-                        rect.left_center() + vec2(21., 0.),
-                        if page == Screen::Viewers { 6 } else { i },
-                        fg,
-                    );
+                    icon(ui, rect.left_center() + vec2(21., 0.), icon_index, fg);
                     ui.painter().text(
                         rect.left_center() + vec2(42., 0.),
                         Align2::LEFT_CENTER,
@@ -371,10 +366,14 @@ impl Panel {
                     ui.separator();
                     if ui
                         .add_sized(
-                            [ui.available_width(), 42.],
-                            Button::new(bold("Настройка OBS", 15.).color(INK))
-                                .stroke(Stroke::NONE)
-                                .fill(PURPLE),
+                            [ui.available_width(), 37.],
+                            Button::new(
+                                RichText::new("Настройка OBS")
+                                    .size(14.)
+                                    .color(rgb(224, 218, 237)),
+                            )
+                            .stroke(Stroke::new(1., rgb(76, 80, 104)))
+                            .fill(rgb(35, 44, 58)),
                         )
                         .clicked()
                     {
