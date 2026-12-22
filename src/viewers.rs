@@ -21,9 +21,12 @@ pub struct ViewerSettings {
     ttl: i64,
     names: bool,
     jumps: bool,
+    specials: bool,
+    choose: bool,
     url: String,
     demo: bool,
     jump_demo: Option<f64>,
+    skill_demo: Option<(usize, f64)>,
     preview_time: Option<f64>,
     distance: f32,
     textures: Vec<[TextureHandle; 2]>,
@@ -52,7 +55,7 @@ impl ViewerSettings {
             .filter(|_| custom_pack.is_some())
             .map(str::to_owned);
         Self {
-            style: number("style", -1, -1, 3),
+            style: number("style", -1, -1, 4),
             size: number("size", 64, 32, 120),
             speed: number("speed", 62, 0, 180),
             floor: number("floor", 16, 0, 160),
@@ -60,9 +63,12 @@ impl ViewerSettings {
             ttl: number("ttl", 300, 0, 3600),
             names: saved["names"].as_bool().unwrap_or(true),
             jumps: saved["jumps"].as_bool().unwrap_or(true),
+            specials: saved["specials"].as_bool().unwrap_or(true),
+            choose: saved["choose"].as_bool().unwrap_or(true),
             url: saved["url"].as_str().unwrap_or(default_url).into(),
             demo: true,
             jump_demo: None,
+            skill_demo: None,
             preview_time: None,
             distance: 0.,
             textures: vec![],
@@ -75,7 +81,7 @@ impl ViewerSettings {
     fn config(&self) -> Value {
         json!({
             "style":self.style, "size":self.size, "speed":self.speed, "floor":self.floor,
-            "limit":self.limit,"ttl":self.ttl,"names":self.names,"jumps":self.jumps,
+            "limit":self.limit,"ttl":self.ttl,"names":self.names,"jumps":self.jumps,"specials":self.specials,"choose":self.choose,
             "url":self.url.trim(), "pack":self.pack_name,
         })
     }
@@ -86,6 +92,7 @@ impl ViewerSettings {
         self.packs.sort();
         self.pack_name = Some(name.clone());
         self.custom_pack = Some(pack);
+        self.skill_demo = None;
         services::save(&dir.join("viewers.json"), &self.config())?;
         Ok(name.strip_suffix(".zip").unwrap_or(&name).to_owned())
     }
@@ -95,6 +102,7 @@ impl ViewerSettings {
             &dir.join("viewer-packs").join(&name),
         )?);
         self.pack_name = Some(name);
+        self.skill_demo = None;
         services::save(&dir.join("viewers.json"), &self.config())
     }
 
@@ -131,7 +139,7 @@ impl ViewerSettings {
         }
     }
 
-    fn preview(&mut self, ui: &mut Ui) {
+    fn preview(&mut self, ui: &mut Ui, specs: &[Value]) {
         let t = ui.input(|i| i.time);
         if let Some(previous) = self.preview_time.replace(t).filter(|_| self.demo) {
             self.distance += (t - previous).clamp(0., 0.05) as f32 * self.speed as f32;
@@ -190,7 +198,12 @@ impl ViewerSettings {
         let moving = self.demo && self.speed > 0;
         let jump_progress = self.jump_demo.map_or(1., |start| (t - start) / 0.55);
         let jumping = (0. ..1.).contains(&jump_progress);
-        if moving || jumping {
+        let special = self.skill_demo.and_then(|(slot, start)| {
+            let duration = specs[slot]["skill"]["duration"].as_f64().unwrap_or(1000.) / 1000.;
+            let progress = ((t - start) / duration) as f32;
+            (0. ..1.).contains(&progress).then_some((slot, progress))
+        });
+        if moving || jumping || special.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(32));
         }
         let custom = self.custom_pack.is_some();
@@ -204,11 +217,13 @@ impl ViewerSettings {
             .take(self.limit.min(6) as usize)
             .enumerate()
         {
-            let style = if custom || self.style < 0 {
+            let skill = special.filter(|_| i == 0);
+            let default = if custom || self.style < 0 {
                 i % textures.len()
             } else {
                 self.style as usize
             };
+            let style = skill.map_or(default, |(slot, _)| slot);
             let travel = self.distance * 0.62 / width * (0.9 + (i % 3) as f32 * 0.12);
             let phase = (i as f32 * 0.37 + 0.15 + travel).rem_euclid(2.);
             let x = space.center().x + ((1. - (phase - 1.).abs()) - 0.5) * width;
@@ -217,12 +232,26 @@ impl ViewerSettings {
             } else {
                 0.
             };
-            let frame = (self.distance / 8. + i as f32) as usize % 2;
+            let frame = if skill.is_some() {
+                0
+            } else {
+                (self.distance / 8. + i as f32) as usize % 2
+            };
             let texture = &textures[style][frame];
             let art = texture.size_vec2();
             let scale = (size / art.x).min(size * 1.5 / art.y);
-            let art = art * scale;
-            let rect = Rect::from_min_size(pos2(x - art.x / 2., ground - art.y - jump), art);
+            let mut art = art * scale;
+            let mut lift = 0.;
+            if let Some((slot, progress)) = skill {
+                let wave = (progress * std::f32::consts::PI).sin();
+                match text(&specs[slot]["skill"]["kind"]) {
+                    "sleep" => art.y *= 1. - wave * 0.46,
+                    "boost" => lift = wave * size * 1.08,
+                    "ripple" => art.x *= 1. + wave * 0.22,
+                    _ => {}
+                }
+            }
+            let rect = Rect::from_min_size(pos2(x - art.x / 2., ground - art.y - jump - lift), art);
             p.add(Shape::ellipse_filled(
                 pos2(x, ground),
                 vec2(size * 0.27, 2.),
@@ -237,6 +266,15 @@ impl ViewerSettings {
                 }
             };
             p.image(texture.id(), rect, uv, Color32::WHITE);
+            if let Some((slot, progress)) = skill {
+                preview_skill(
+                    &p,
+                    text(&specs[slot]["skill"]["kind"]),
+                    rect,
+                    progress,
+                    if phase < 1. { 1. } else { -1. },
+                );
+            }
             if self.names {
                 labels.push((
                     rect.center_top(),
@@ -262,6 +300,114 @@ impl ViewerSettings {
             }
         }
         ui.label("В OBS фон прозрачный. Персонаж появляется после сообщения в чате Twitch.");
+        ui.separator();
+        ui.label(bold("Герои активного пака", 16.));
+        let names = match &self.custom_pack {
+            Some(pack) => pack.names().map(str::to_owned).collect::<Vec<_>>(),
+            None => specs
+                .iter()
+                .map(|sprite| text(&sprite["name"]).to_owned())
+                .collect(),
+        };
+        for (i, name) in names.iter().enumerate() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("{} · {name}", i + 1));
+                if ui
+                    .small_button(text(&specs[i]["skill"]["label"]))
+                    .on_hover_text("Показать умение")
+                    .clicked()
+                {
+                    self.skill_demo = Some((i, t));
+                    ui.ctx().request_repaint();
+                }
+            });
+        }
+        if self.choose {
+            ui.label("В Twitch: !персонаж 1–5 или !персонаж Имя");
+        }
+        if self.specials {
+            ui.label("!умение — особая анимация выбранного героя");
+        }
+    }
+}
+
+fn preview_skill(p: &Painter, kind: &str, rect: Rect, progress: f32, direction: f32) {
+    let wave = (progress * std::f32::consts::PI).sin();
+    let w = rect.width();
+    let h = rect.height();
+    let pos = |x: f32, y: f32| pos2(rect.center().x + direction * x * w, rect.top() + y * h);
+    match kind {
+        "sleep" => {
+            for (letter, x, y) in [("z", 0.32, 0.22), ("Z", 0.59, 0.06)] {
+                p.text(
+                    pos(x, y - progress * 0.8),
+                    Align2::CENTER_CENTER,
+                    letter,
+                    FontId::proportional((w * 0.29).max(12.)),
+                    rgb(217, 237, 255).gamma_multiply(wave),
+                );
+            }
+        }
+        "laser" => {
+            let line = [pos(0.25, 0.4), pos(0.42 + 1.65 * wave, 0.4)];
+            p.line_segment(
+                line,
+                Stroke::new((w * 0.09).max(2.), rgb(92, 242, 255).gamma_multiply(wave)),
+            );
+            p.line_segment(line, Stroke::new(1.25, Color32::WHITE.gamma_multiply(wave)));
+            p.circle_filled(line[1], w * 0.13, rgb(151, 247, 255).gamma_multiply(wave));
+        }
+        "bloom" => {
+            for i in 0..3 {
+                let x = -0.9 + 0.9 * i as f32;
+                let y = 1. - wave * (0.38 + i as f32 * 0.12);
+                p.line_segment(
+                    [pos(x, 1.), pos(x, y)],
+                    Stroke::new(2., rgb(142, 208, 152).gamma_multiply(wave)),
+                );
+                for j in 0..5 {
+                    let angle = j as f32 * std::f32::consts::TAU / 5.;
+                    let c = [rgb(255, 233, 150), rgb(246, 161, 228), rgb(175, 255, 255)][i];
+                    p.circle_filled(
+                        pos(x + angle.cos() * 0.10, y + angle.sin() * 0.075),
+                        w * 0.075,
+                        c.gamma_multiply(wave),
+                    );
+                }
+            }
+        }
+        "boost" => {
+            p.circle_filled(
+                pos(-0.12, 1. + 0.28 * wave),
+                w * (0.12 + 0.10 * wave),
+                rgb(255, 158, 89).gamma_multiply(wave),
+            );
+            p.circle_filled(
+                pos(0.12, 1. + 0.36 * wave),
+                w * (0.10 + 0.06 * wave),
+                rgb(255, 220, 115).gamma_multiply(wave),
+            );
+            for i in -1..=1 {
+                p.circle_filled(
+                    pos(i as f32 * 0.18, 1. + 0.73 * progress),
+                    w * 0.09,
+                    rgb(208, 204, 255).gamma_multiply(wave),
+                );
+            }
+        }
+        "ripple" => {
+            for i in 0..2 {
+                p.add(Shape::ellipse_stroke(
+                    pos(0., 1.),
+                    vec2(
+                        w * (0.25 + progress + i as f32 * 0.18),
+                        h * (0.06 + progress * 0.13),
+                    ),
+                    Stroke::new(2., rgb(155, 255, 230).gamma_multiply(wave)),
+                ));
+            }
+        }
+        _ => {}
     }
 }
 
@@ -278,45 +424,42 @@ impl Panel {
         ui.columns(2, |cols| {
             card(&cols[0]).show(&mut cols[0], |ui| {
                 ui.set_width(ui.available_width());
-                self.viewers.preview(ui);
+                self.viewers.preview(ui, list(&specs));
             });
             card(&cols[1]).show(&mut cols[1], |ui| {
                 ui.set_width(ui.available_width());
                 let v = &mut self.viewers;
-                ui.label(bold("Внешний вид", 18.));
+                ui.label(bold("Паки персонажей", 18.));
                 import = ui.button("+ Добавить пак персонажей").clicked();
-                if !v.packs.is_empty() {
-                    let display = |name: &str| name.trim_end_matches(".zip").to_owned();
-                    let selected = v
-                        .pack_name
-                        .as_deref()
-                        .map(display)
-                        .unwrap_or_else(|| "Встроенные персонажи".into());
-                    ComboBox::from_id_salt("viewer-pack")
-                        .selected_text(selected)
-                        .truncate()
-                        .show_ui(ui, |ui| {
+                ScrollArea::vertical()
+                    .id_salt("viewer-pack-list")
+                    .max_height(122.)
+                    .show(ui, |ui| {
+                        if ui
+                            .selectable_label(v.pack_name.is_none(), "Стартовый · 5 персонажей")
+                            .clicked()
+                        {
+                            use_builtins = true;
+                        }
+                        for name in &v.packs {
+                            let display = name.strip_prefix("Пак ").unwrap_or(name);
+                            let display = display.strip_suffix(".zip").unwrap_or(display);
                             if ui
-                                .selectable_label(v.pack_name.is_none(), "Встроенные персонажи")
+                                .selectable_label(
+                                    v.pack_name.as_ref() == Some(name),
+                                    format!("{display} · 5 персонажей"),
+                                )
                                 .clicked()
                             {
-                                use_builtins = true;
+                                picked_pack = Some(name.clone());
                             }
-                            for name in &v.packs {
-                                if ui
-                                    .selectable_label(
-                                        v.pack_name.as_ref() == Some(name),
-                                        display(name),
-                                    )
-                                    .clicked()
-                                {
-                                    picked_pack = Some(name.clone());
-                                }
-                            }
-                        });
-                }
+                        }
+                    });
+                ui.separator();
+                ui.label(bold("Настройки сцены", 17.));
                 if v.pack_name.is_none() {
                     ui.horizontal_wrapped(|ui| {
+                        ui.label("Кто появляется по умолчанию");
                         ui.selectable_value(&mut v.style, -1, "Вперемешку");
                         for (i, sprite) in list(&specs).iter().enumerate() {
                             ui.selectable_value(&mut v.style, i as i64, text(&sprite["name"]));
@@ -332,6 +475,8 @@ impl Panel {
                 ui.label("0 с — зритель остаётся, пока его не вытеснит лимит.");
                 ui.checkbox(&mut v.names, "Ники над персонажами");
                 ui.checkbox(&mut v.jumps, "Прыжки по команде !прыжок");
+                ui.checkbox(&mut v.specials, "Особые анимации по команде !умение");
+                ui.checkbox(&mut v.choose, "Разрешить выбор через !персонаж");
                 ui.collapsing("Подключение Streamer.bot", |ui| {
                     ui.add(TextEdit::singleline(&mut v.url).hint_text("ws://127.0.0.1:8080/"));
                     ui.add(
@@ -357,6 +502,7 @@ impl Panel {
         if use_builtins {
             self.viewers.pack_name = None;
             self.viewers.custom_pack = None;
+            self.viewers.skill_demo = None;
             save = true;
         }
         if let Some(name) = picked_pack {
@@ -377,15 +523,19 @@ impl Panel {
                 let custom;
                 let sprites = if let Some(pack) = &self.viewers.custom_pack {
                     cfg["style"] = json!(-1);
-                    custom = pack.overlay_sprites();
+                    custom = pack.overlay_sprites(list(&specs));
                     custom.as_str()
                 } else {
                     SPRITES
                 };
                 let overlay = include_str!("../assets/viewers.html")
-                    .replace("__STREAMERBOT__", include_str!("../assets/streamerbot.js"))
-                    .replace("__SPRITES__", sprites)
-                    .replace("__SETTINGS__", &cfg.to_string().replace('<', "\\u003c"));
+                    .replacen("__SPRITES__", sprites, 1)
+                    .replacen("__SETTINGS__", &cfg.to_string().replace('<', r"\u003c"), 1)
+                    .replacen(
+                        "__STREAMERBOT__",
+                        include_str!("../assets/streamerbot.js"),
+                        1,
+                    );
                 self.output("obs-viewers.html", overlay)?;
             }
         }

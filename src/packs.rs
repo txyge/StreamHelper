@@ -12,6 +12,7 @@ const MAX_PNG: u64 = 2 * 1024 * 1024;
 const MAX_PACKS: usize = 32;
 
 struct Sprite {
+    name: String,
     png: Vec<u8>,
     image: RgbaImage,
     frames: u32,
@@ -87,7 +88,12 @@ impl SpritePack {
                 "У «{name}» каждый кадр должен быть не больше 512 × 512 px. У -walk.png должно быть два кадра одной ширины"
             );
             let image = reader().decode()?.into_rgba8();
-            sprites.push(Sprite { png, image, frames });
+            sprites.push(Sprite {
+                name: name.trim_end_matches("-walk").chars().take(40).collect(),
+                png,
+                image,
+                frames,
+            });
         }
         Ok(Self {
             sprites,
@@ -130,17 +136,25 @@ impl SpritePack {
         ColorImage::from_rgba_unmultiplied([w as usize, h as usize], frame.as_raw())
     }
 
-    pub fn overlay_sprites(&self) -> String {
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.sprites.iter().map(|sprite| sprite.name.as_str())
+    }
+
+    pub fn overlay_sprites(&self, defaults: &[Value]) -> String {
         json!(
             self.sprites
                 .iter()
-                .map(|sprite| json!({
+                .enumerate()
+                .map(|(index, sprite)| json!({
+                    "name": sprite.name,
+                    "skill": defaults[index]["skill"],
                     "png": format!("data:image/png;base64,{}", STANDARD.encode(&sprite.png)),
                     "frames": sprite.frames,
                 }))
                 .collect::<Vec<_>>()
         )
         .to_string()
+        .replace('<', r"\u003c")
     }
 }
 

@@ -1,7 +1,15 @@
 [
   {
-    "name": "Котики",
-    "palette": {"x":"#182232","a":"#f2a66f","b":"#b95e55","c":"#ffe0b0","d":"#fff2dc","e":"#ff8b89","h":"#ffffff"},
+    "name": "Котик",
+    "palette": {
+      "x": "#182232",
+      "a": "#f2a66f",
+      "b": "#b95e55",
+      "c": "#ffe0b0",
+      "d": "#fff2dc",
+      "e": "#ff8b89",
+      "h": "#ffffff"
+    },
     "body": [
       "....xx.....xx...",
       "...xaax...xaax..",
@@ -18,12 +26,34 @@
       "...xaaacccaaax..",
       "...xxaaacaaxx..."
     ],
-    "feet": [["....xaax.xaax...","....xxxx.xxxx..."],["...xaax...xaax..","...xxxx...xxxx.."]],
-    "footY":14
+    "feet": [
+      [
+        "....xaax.xaax...",
+        "....xxxx.xxxx..."
+      ],
+      [
+        "...xaax...xaax..",
+        "...xxxx...xxxx.."
+      ]
+    ],
+    "footY": 14,
+    "skill": {
+      "kind": "sleep",
+      "label": "Сон",
+      "duration": 1800
+    }
   },
   {
-    "name": "Роботы",
-    "palette": {"x":"#20253d","a":"#9d90e6","b":"#6959a8","c":"#cfc2ff","d":"#60e8d8","e":"#365774","h":"#fbebff"},
+    "name": "Робот",
+    "palette": {
+      "x": "#20253d",
+      "a": "#9d90e6",
+      "b": "#6959a8",
+      "c": "#cfc2ff",
+      "d": "#60e8d8",
+      "e": "#365774",
+      "h": "#fbebff"
+    },
     "body": [
       ".......xx.......",
       ".......xh.......",
@@ -40,12 +70,36 @@
       "..xaaxaaabxaax..",
       "...xxxxxxxxxx..."
     ],
-    "feet": [["....xax..xax....","....xcc..xcc....","....xxx..xxx...."],["...xax....xax...","...xcc....xcc...","...xxx....xxx..."]],
-    "footY":14
+    "feet": [
+      [
+        "....xax..xax....",
+        "....xcc..xcc....",
+        "....xxx..xxx...."
+      ],
+      [
+        "...xax....xax...",
+        "...xcc....xcc...",
+        "...xxx....xxx..."
+      ]
+    ],
+    "footY": 14,
+    "skill": {
+      "kind": "laser",
+      "label": "Лазерный луч",
+      "duration": 850
+    }
   },
   {
-    "name": "Лесные духи",
-    "palette": {"x":"#20352f","a":"#88d0a6","b":"#479b80","c":"#d4f4aa","d":"#f6ffe4","e":"#f4afad","h":"#ecde83"},
+    "name": "Лесной дух",
+    "palette": {
+      "x": "#20352f",
+      "a": "#88d0a6",
+      "b": "#479b80",
+      "c": "#d4f4aa",
+      "d": "#f6ffe4",
+      "e": "#f4afad",
+      "h": "#ecde83"
+    },
     "body": [
       "......xx...hx...",
       ".....xccxxxhx...",
@@ -61,12 +115,34 @@
       "...xxaaabbbxx...",
       "....xxxxxxx....."
     ],
-    "feet": [["....xbc.xbc.....","....xxx.xxx....."],["...xbc...xbc....","...xxx...xxx...."]],
-    "footY":13
+    "feet": [
+      [
+        "....xbc.xbc.....",
+        "....xxx.xxx....."
+      ],
+      [
+        "...xbc...xbc....",
+        "...xxx...xxx...."
+      ]
+    ],
+    "footY": 13,
+    "skill": {
+      "kind": "bloom",
+      "label": "Цветение",
+      "duration": 1400
+    }
   },
   {
-    "name": "Космонавты",
-    "palette": {"x":"#292343","a":"#e6e9f4","b":"#a5accf","c":"#665caa","d":"#fff1c4","e":"#f5a369","h":"#aef3ff"},
+    "name": "Космонавт",
+    "palette": {
+      "x": "#292343",
+      "a": "#e6e9f4",
+      "b": "#a5accf",
+      "c": "#665caa",
+      "d": "#fff1c4",
+      "e": "#f5a369",
+      "h": "#aef3ff"
+    },
     "body": [
       ".....xxxxxx.....",
       "....xaaaaabx....",
@@ -83,7 +159,67 @@
       "....xxaabbx.....",
       ".....xxxxxx....."
     ],
-    "feet": [["....xax.xbx.....","....xaa.xbe.....","....xxx.xxx....."],["...xax...xbx....","...xaa...xbe....","...xxx...xxx...."]],
-    "footY":14
+    "feet": [
+      [
+        "....xax.xbx.....",
+        "....xaa.xbe.....",
+        "....xxx.xxx....."
+      ],
+      [
+        "...xax...xbx....",
+        "...xaa...xbe....",
+        "...xxx...xxx...."
+      ]
+    ],
+    "footY": 14,
+    "skill": {
+      "kind": "boost",
+      "label": "Реактивный взлёт",
+      "duration": 1300
+    }
+  },
+  {
+    "name": "Слайм",
+    "palette": {
+      "x": "#294440",
+      "a": "#76f1c5",
+      "b": "#39b9aa",
+      "c": "#b9ffdf",
+      "d": "#eefff8",
+      "e": "#ec8abb",
+      "h": "#ffffff"
+    },
+    "body": [
+      "................",
+      "................",
+      "......xxxx......",
+      "....xxaaaaxx....",
+      "...xcaaaaaaax...",
+      "..xcacccaaaaax..",
+      "..xccaadaaaabx..",
+      ".xccaadaaaaaabx.",
+      ".xcaaxaaaxaabbx.",
+      ".xcaaaaaaaaabbx.",
+      ".xcaaeecceabbbx.",
+      "..xaaacccabbbx..",
+      "...xxaaaabbxx...",
+      ".....xxxxxx....."
+    ],
+    "feet": [
+      [
+        "...xax....xbx...",
+        "...xxx....xxx..."
+      ],
+      [
+        "....xax..xbx....",
+        "....xxx..xxx...."
+      ]
+    ],
+    "footY": 14,
+    "skill": {
+      "kind": "ripple",
+      "label": "Волна",
+      "duration": 950
+    }
   }
 ]
