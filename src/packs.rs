@@ -17,6 +17,7 @@ struct Sprite {
     image: RgbaImage,
     frames: u32,
     skill: Option<(Vec<u8>, RgbaImage)>,
+    ability: Option<Value>,
 }
 
 pub struct SpritePack {
@@ -33,6 +34,7 @@ impl SpritePack {
     fn read(bytes: &[u8]) -> Result<Self> {
         let mut archive = ZipArchive::new(Cursor::new(bytes)).context("Не удалось открыть ZIP")?;
         ensure!(archive.len() <= 128, "Слишком много файлов в архиве");
+        let mut manifest = None;
         let mut files = Vec::new();
         let mut skills = std::collections::BTreeMap::new();
         for index in 0..archive.len() {
@@ -40,6 +42,20 @@ impl SpritePack {
             let Some(path) = item.enclosed_name() else {
                 anyhow::bail!("Недопустимый путь внутри ZIP")
             };
+            if item.is_file() && path == Path::new("pack.json") {
+                ensure!(
+                    manifest.is_none() && item.size() <= 16_384,
+                    "Некорректный pack.json"
+                );
+                let mut data = Vec::new();
+                item.take(16_385).read_to_end(&mut data)?;
+                ensure!(data.len() <= 16_384, "pack.json слишком большой");
+                manifest = Some(
+                    serde_json::from_slice::<Value>(&data)
+                        .context("Не удалось прочитать pack.json")?,
+                );
+                continue;
+            }
             if !item.is_file()
                 || !has_extension(&path, "png")
                 || path.components().any(|part| {
@@ -74,8 +90,33 @@ impl SpritePack {
             files.windows(2).all(|pair| pair[0].0 != pair[1].0),
             "PNG должны иметь разные имена"
         );
+        let heroes = if let Some(manifest) = &manifest {
+            let heroes = manifest["heroes"]
+                .as_array()
+                .context("В pack.json нужен список heroes")?;
+            ensure!(heroes.len() == 5, "В pack.json должно быть пять героев");
+            let mut ordered = Vec::with_capacity(5);
+            for hero in heroes {
+                let model = hero["sprite"]
+                    .as_str()
+                    .context("У героя нужен файл sprite")?
+                    .to_lowercase();
+                let model = model
+                    .strip_suffix(".png")
+                    .context("В sprite укажите имя PNG")?;
+                let index = files
+                    .iter()
+                    .position(|(name, _)| name == model)
+                    .with_context(|| format!("PNG «{model}» отсутствует или уже назначен"))?;
+                ordered.push(files.remove(index));
+            }
+            files = ordered;
+            Some(heroes)
+        } else {
+            None
+        };
         let mut sprites = Vec::with_capacity(5);
-        for (name, index) in files {
+        for (slot, (name, index)) in files.into_iter().enumerate() {
             let mut png = Vec::new();
             archive
                 .by_index(index)?
@@ -99,7 +140,45 @@ impl SpritePack {
             );
             let image = reader().decode()?.into_rgba8();
             let hero = name.strip_suffix("-walk").unwrap_or(&name);
-            let skill = if let Some(index) = skills.remove(hero) {
+            let mut display: String = hero.chars().take(40).collect();
+            let mut ability = None;
+            let mut skill_file = hero.to_owned();
+            if let Some(heroes) = heroes {
+                let entry = &heroes[slot];
+                let label = |field: &Value, what: &str| -> Result<String> {
+                    let value = field.as_str().unwrap_or("").trim();
+                    ensure!(
+                        !value.is_empty()
+                            && value.chars().count() <= 40
+                            && !value.chars().any(char::is_control),
+                        "Некорректное {what} в pack.json"
+                    );
+                    Ok(value.to_owned())
+                };
+                display = label(&entry["name"], "имя героя")?;
+                let spec = &entry["skill"];
+                let kind = spec["kind"].as_str().unwrap_or("");
+                let duration = match kind {
+                    "sleep" => 1800,
+                    "laser" => 850,
+                    "bloom" => 1400,
+                    "boost" => 1300,
+                    "ripple" => 950,
+                    "sprite" => 1000,
+                    _ => anyhow::bail!("Неизвестный тип умения у «{display}»"),
+                };
+                if kind == "sprite" && !spec["file"].is_null() {
+                    let file = spec["file"].as_str().unwrap_or("").to_lowercase();
+                    skill_file = file
+                        .strip_suffix("-skill.png")
+                        .context("Укажите PNG анимации с суффиксом -skill.png")?
+                        .to_owned();
+                }
+                ability = Some(
+                    json!({"kind":kind, "label":label(&spec["label"], "название умения")?, "duration":duration}),
+                );
+            }
+            let skill = if let Some(index) = skills.remove(&skill_file) {
                 let mut png = Vec::new();
                 archive
                     .by_index(index)?
@@ -120,8 +199,15 @@ impl SpritePack {
             } else {
                 None
             };
+            ensure!(
+                ability
+                    .as_ref()
+                    .is_none_or(|value| value["kind"] != "sprite" || skill.is_some()),
+                "У «{display}» не найден PNG умения"
+            );
             sprites.push(Sprite {
-                name: hero.chars().take(40).collect(),
+                name: display,
+                ability,
                 skill,
                 png,
                 image,
@@ -133,10 +219,9 @@ impl SpritePack {
             "У PNG анимации нет соответствующего персонажа"
         );
         ensure!(
-            sprites
+            sprites.iter().enumerate().all(|(i, sprite)| sprites[..i]
                 .iter()
-                .enumerate()
-                .all(|(i, sprite)| sprites[..i].iter().all(|other| other.name != sprite.name)),
+                .all(|other| other.name.to_lowercase() != sprite.name.to_lowercase())),
             "У персонажей должны быть разные имена"
         );
         Ok(Self {
@@ -200,6 +285,10 @@ impl SpritePack {
 
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.sprites.iter().map(|sprite| sprite.name.as_str())
+    }
+
+    pub fn ability(&self, index: usize) -> Option<&Value> {
+        self.sprites[index].ability.as_ref()
     }
 
     pub fn has_skill(&self, index: usize) -> bool {

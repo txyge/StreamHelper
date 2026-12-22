@@ -115,24 +115,13 @@ impl ViewerSettings {
             .iter()
             .enumerate()
             .map(|(i, default)| {
-                let options = self.options();
-                let custom = self
-                    .custom_pack
-                    .as_ref()
-                    .is_some_and(|pack| pack.has_skill(i));
-                let original = if custom {
+                let pack = self.custom_pack.as_ref();
+                let skill = if let Some(ability) = pack.and_then(|pack| pack.ability(i)) {
+                    ability.clone()
+                } else if pack.is_some_and(|pack| pack.has_skill(i)) {
                     json!({"kind":"sprite", "label":"Анимация из пака", "duration":1000})
                 } else {
                     default["skill"].clone()
-                };
-                let skill = match options["skills"][i].as_str() {
-                    Some("sprite") if custom => original.clone(),
-                    Some(kind) => defaults
-                        .iter()
-                        .find(|spec| spec["skill"]["kind"] == kind)
-                        .map(|spec| spec["skill"].clone())
-                        .unwrap_or(original),
-                    None => original,
                 };
                 let mut spec = default.clone();
                 spec["skill"] = skill;
@@ -242,7 +231,7 @@ impl ViewerSettings {
         }
     }
 
-    fn preview(&mut self, ui: &mut Ui, specs: &[Value], defaults: &[Value]) -> bool {
+    fn preview(&mut self, ui: &mut Ui, specs: &[Value]) -> bool {
         let mut changed = false;
         let t = ui.input(|i| i.time);
         if let Some(previous) = self.preview_time.replace(t).filter(|_| self.demo) {
@@ -414,10 +403,6 @@ impl ViewerSettings {
                 .collect(),
         };
         let mut enabled: Vec<_> = (0..5).map(|i| slots.contains(&i)).collect();
-        let mut assignments: Vec<_> = specs
-            .iter()
-            .map(|spec| text(&spec["skill"]["kind"]).to_owned())
-            .collect();
         for (i, name) in names.iter().enumerate() {
             ui.horizontal_wrapped(|ui| {
                 let can_disable = !enabled[i] || enabled.iter().filter(|&&on| on).count() > 1;
@@ -431,37 +416,8 @@ impl ViewerSettings {
                     self.set_option("enabled", json!(enabled));
                     changed = true;
                 }
-                let previous = assignments[i].clone();
-                ComboBox::from_id_salt(("viewer-skill", i))
-                    .selected_text(text(&specs[i]["skill"]["label"]))
-                    .show_ui(ui, |ui| {
-                        if self
-                            .custom_pack
-                            .as_ref()
-                            .is_some_and(|pack| pack.has_skill(i))
-                        {
-                            ui.selectable_value(
-                                &mut assignments[i],
-                                "sprite".into(),
-                                "Анимация из пака",
-                            );
-                        }
-                        for spec in defaults {
-                            let skill = &spec["skill"];
-                            ui.selectable_value(
-                                &mut assignments[i],
-                                text(&skill["kind"]).to_owned(),
-                                text(&skill["label"]),
-                            );
-                        }
-                    });
-                if previous != assignments[i] {
-                    self.set_option("skills", json!(assignments));
-                    self.skill_demo = None;
-                    changed = true;
-                }
                 if ui
-                    .small_button("Показать")
+                    .small_button(text(&specs[i]["skill"]["label"]))
                     .on_hover_text("Показать умение")
                     .clicked()
                 {
@@ -575,7 +531,7 @@ impl Panel {
         ui.columns(2, |cols| {
             card(&cols[0]).show(&mut cols[0], |ui| {
                 ui.set_width(ui.available_width());
-                save_pack |= self.viewers.preview(ui, &specs, list(&defaults));
+                save_pack |= self.viewers.preview(ui, &specs);
             });
             card(&cols[1]).show(&mut cols[1], |ui| {
                 ui.set_width(ui.available_width());
@@ -764,6 +720,12 @@ mod tests {
                 zip::write::SimpleFileOptions::default(),
             )?;
             zip.write_all(include_bytes!("../assets/icon.png"))?;
+            zip.start_file("pack.json", zip::write::SimpleFileOptions::default())?;
+            let heroes: Vec<_> = [1, 0, 2, 3, 4].into_iter().map(|i| json!({
+                "name": format!("Герой {i}"), "sprite": format!("sprite-{i}.png"),
+                "skill": {"kind": if i == 0 { "sprite" } else { "ripple" }, "label": format!("Умение {i}")}
+            })).collect();
+            zip.write_all(&serde_json::to_vec(&json!({"heroes": heroes}))?)?;
             zip.finish()?;
 
             let url = "ws://localhost:8080/";
@@ -771,21 +733,23 @@ mod tests {
             viewers.import_pack(&dir, &source)?;
             let inactive = viewers.pack_name.clone().unwrap();
             viewers.set_option("enabled", json!([true, false, false, false, false]));
-            viewers.set_option("skills", json!(["ripple"]));
             let defaults: Value = serde_json::from_str(SPRITES)?;
             viewers.import_pack(&dir, &source)?;
             let active = viewers.pack_name.clone().unwrap();
 
             assert_eq!(viewers.enabled_slots(), [0, 1, 2, 3, 4]);
             let specs = viewers.active_specs(list(&defaults));
-            assert_eq!(specs[0]["skill"]["kind"], "sprite");
+            assert_eq!(specs[0]["skill"]["kind"], "ripple");
+            assert_eq!(specs[1]["skill"]["label"], "Умение 0");
             let sprites = viewers
                 .custom_pack
                 .as_ref()
                 .unwrap()
                 .overlay_sprites(&specs);
+            assert_eq!(sprites[0]["name"], "Герой 1");
+            assert_eq!(sprites[1]["name"], "Герой 0");
             assert!(
-                sprites[0]["skillPng"]
+                sprites[1]["skillPng"]
                     .as_str()
                     .unwrap()
                     .starts_with("data:image/png;base64,")

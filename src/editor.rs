@@ -40,8 +40,11 @@ fn chat_color_picker(ui: &mut Ui, color: &mut Color32) -> bool {
         &swatch,
         popup::PopupCloseBehavior::CloseOnClickOutside,
         |ui| {
-            ui.spacing_mut().interact_size.x = 60.;
-            ui.spacing_mut().slider_width = 300.;
+            let field_width = 64.;
+            let popup_width = 5. * field_width + 4. * ui.spacing().item_spacing.x + 8.;
+            ui.set_width(popup_width);
+            ui.spacing_mut().interact_size.x = field_width;
+            ui.spacing_mut().slider_width = popup_width;
             color_picker::color_picker_color32(ui, color, color_picker::Alpha::Opaque)
         },
     )
@@ -1012,6 +1015,33 @@ fn rune_text(body: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn chat_color_popup_keeps_its_bounds_when_rgb_digits_change() {
+        let ctx = Context::default();
+        let mut popup_id = Id::NULL;
+        let mut baseline = None;
+        for value in [9, 99, 255, 0] {
+            for _ in 0..3 {
+                let input = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800., 620.))),
+                    ..Default::default()
+                };
+                let _ = ctx.run(input, |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.add_space(660.);
+                            popup_id = ui.auto_id_with("chat-color");
+                            ui.memory_mut(|mem| mem.open_popup(popup_id));
+                            chat_color_picker(ui, &mut Color32::from_rgb(value, value, value));
+                        });
+                    });
+                });
+            }
+            let rect = ctx.memory(|mem| mem.area_rect(popup_id)).unwrap();
+            assert_eq!(rect, *baseline.get_or_insert(rect));
+        }
+    }
+
     #[test]
     fn arrival_matches_selected_effect() {
         let cfg = |motion| json!({"motion":motion,"style":"crystal"});
