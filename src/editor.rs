@@ -18,6 +18,36 @@ const EXAMPLES: [(&str, &str); 6] = [
     ("artem", "Давайте ещё раунд"),
     ("violet", "Кто идёт с нами в команду?"),
 ];
+fn chat_color_picker(ui: &mut Ui, color: &mut Color32) -> bool {
+    use egui::{color_picker, popup};
+
+    let popup_id = ui.auto_id_with("chat-color");
+    let swatch = ui
+        .add(
+            Button::new("")
+                .fill(*color)
+                .stroke(ui.visuals().widgets.inactive.bg_stroke)
+                .min_size(ui.spacing().interact_size),
+        )
+        .on_hover_text("Изменить цвет");
+    if swatch.clicked() {
+        ui.memory_mut(|memory| memory.toggle_popup(popup_id));
+    }
+
+    popup::popup_below_widget(
+        ui,
+        popup_id,
+        &swatch,
+        popup::PopupCloseBehavior::CloseOnClickOutside,
+        |ui| {
+            ui.spacing_mut().interact_size.x = 60.;
+            ui.spacing_mut().slider_width = 300.;
+            color_picker::color_picker_color32(ui, color, color_picker::Alpha::Opaque)
+        },
+    )
+    .unwrap_or(false)
+}
+
 fn slider(ui: &mut Ui, cfg: &mut Value, key: &str, label: &str, min: i64, max: i64) {
     let mut n = cfg[key].as_i64().unwrap_or(min);
     ui.spacing_mut().slider_width = (ui.available_width() - 175.).clamp(64., 170.);
@@ -201,11 +231,10 @@ impl Panel {
                         ("text", "Текст"),
                         ("background", "Фон"),
                     ] {
-                        let [r, g, b, _] = color(&cfg[k]).to_array();
-                        let mut channels = [r, g, b];
-                        if ui.color_edit_button_srgb(&mut channels).changed() {
-                            let c = channels;
-                            cfg[k] = json!(format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]));
+                        let mut swatch = color(&cfg[k]);
+                        if chat_color_picker(ui, &mut swatch) {
+                            let [r, g, b, _] = swatch.to_array();
+                            cfg[k] = json!(format!("#{r:02x}{g:02x}{b:02x}"));
                         }
                         ui.label(label);
                     }
@@ -775,9 +804,7 @@ fn crystal_plate(p: &Painter, rect: Rect, cfg: &Value, accent: Color32, scale: f
     let outline = accent.gamma_multiply(0.42);
     p.add(Shape::closed_line(
         vec![a, b, c, d, e, f, g, h],
-        egui::epaint::PathStroke::new_uv(0.7, move |_, pos| {
-            outline.gamma_multiply(fade(pos))
-        }),
+        egui::epaint::PathStroke::new_uv(0.7, move |_, pos| outline.gamma_multiply(fade(pos))),
     ));
     p.line_segment(
         [a, a + (b - a) * 0.43],
