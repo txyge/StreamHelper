@@ -16,11 +16,13 @@ struct Sprite {
     png: Vec<u8>,
     image: RgbaImage,
     frames: u32,
+    skill: Option<(Vec<u8>, RgbaImage)>,
 }
 
 pub struct SpritePack {
     sprites: Vec<Sprite>,
     textures: Vec<[TextureHandle; 2]>,
+    skill_textures: Vec<Vec<TextureHandle>>,
 }
 
 impl SpritePack {
@@ -32,6 +34,7 @@ impl SpritePack {
         let mut archive = ZipArchive::new(Cursor::new(bytes)).context("Не удалось открыть ZIP")?;
         ensure!(archive.len() <= 128, "Слишком много файлов в архиве");
         let mut files = Vec::new();
+        let mut skills = std::collections::BTreeMap::new();
         for index in 0..archive.len() {
             let item = archive.by_index(index)?;
             let Some(path) = item.enclosed_name() else {
@@ -52,7 +55,14 @@ impl SpritePack {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .to_lowercase();
-            files.push((name, index));
+            if let Some(hero) = name.strip_suffix("-skill") {
+                ensure!(
+                    skills.insert(hero.to_owned(), index).is_none(),
+                    "Повтор анимации «{hero}»"
+                );
+            } else {
+                files.push((name, index));
+            }
         }
         ensure!(
             files.len() == 5,
@@ -88,20 +98,55 @@ impl SpritePack {
                 "У «{name}» каждый кадр должен быть не больше 512 × 512 px. У -walk.png должно быть два кадра одной ширины"
             );
             let image = reader().decode()?.into_rgba8();
+            let hero = name.strip_suffix("-walk").unwrap_or(&name);
+            let skill = if let Some(index) = skills.remove(hero) {
+                let mut png = Vec::new();
+                archive
+                    .by_index(index)?
+                    .take(MAX_PNG + 1)
+                    .read_to_end(&mut png)?;
+                ensure!(
+                    png.len() as u64 <= MAX_PNG,
+                    "PNG анимации должен весить до 2 МБ"
+                );
+                let reader = || ImageReader::with_format(Cursor::new(&png), ImageFormat::Png);
+                let (w, h) = reader().into_dimensions()?;
+                ensure!(
+                    w >= 4 && w % 4 == 0 && w / 4 <= 512 && (1..=512).contains(&h),
+                    "У «{hero}-skill.png» должно быть 4 кадра одной ширины, до 512 × 512 px каждый"
+                );
+                let image = reader().decode()?.into_rgba8();
+                Some((png, image))
+            } else {
+                None
+            };
             sprites.push(Sprite {
-                name: name.trim_end_matches("-walk").chars().take(40).collect(),
+                name: hero.chars().take(40).collect(),
+                skill,
                 png,
                 image,
                 frames,
             });
         }
+        ensure!(
+            skills.is_empty(),
+            "У PNG анимации нет соответствующего персонажа"
+        );
+        ensure!(
+            sprites
+                .iter()
+                .enumerate()
+                .all(|(i, sprite)| sprites[..i].iter().all(|other| other.name != sprite.name)),
+            "У персонажей должны быть разные имена"
+        );
         Ok(Self {
             sprites,
             textures: vec![],
+            skill_textures: vec![],
         })
     }
 
-    pub fn textures(&mut self, ctx: &Context) -> &[[TextureHandle; 2]] {
+    pub fn textures(&mut self, ctx: &Context) -> (&[[TextureHandle; 2]], &[Vec<TextureHandle>]) {
         if self.textures.is_empty() {
             for (index, sprite) in self.sprites.iter().enumerate() {
                 let w = sprite.image.width() / sprite.frames;
@@ -113,26 +158,43 @@ impl SpritePack {
                 };
                 let first = ctx.load_texture(
                     format!("custom-sprite-{index}-0"),
-                    Self::frame(sprite, 0, w, h),
+                    Self::frame(&sprite.image, 0, w, h),
                     sampling,
                 );
                 let second = if sprite.frames == 2 {
                     ctx.load_texture(
                         format!("custom-sprite-{index}-1"),
-                        Self::frame(sprite, 1, w, h),
+                        Self::frame(&sprite.image, 1, w, h),
                         sampling,
                     )
                 } else {
                     first.clone()
                 };
                 self.textures.push([first, second]);
+                let mut skill_frames = Vec::new();
+                if let Some((_, image)) = &sprite.skill {
+                    let w = image.width() / 4;
+                    let h = image.height();
+                    for frame in 0..4 {
+                        skill_frames.push(ctx.load_texture(
+                            format!("custom-skill-{index}-{frame}"),
+                            Self::frame(image, frame, w, h),
+                            if w <= 64 && h <= 64 {
+                                TextureOptions::NEAREST
+                            } else {
+                                TextureOptions::LINEAR
+                            },
+                        ));
+                    }
+                }
+                self.skill_textures.push(skill_frames);
             }
         }
-        &self.textures
+        (&self.textures, &self.skill_textures)
     }
 
-    fn frame(sprite: &Sprite, frame: u32, w: u32, h: u32) -> ColorImage {
-        let frame = image::imageops::crop_imm(&sprite.image, w * frame, 0, w, h).to_image();
+    fn frame(image: &RgbaImage, frame: u32, w: u32, h: u32) -> ColorImage {
+        let frame = image::imageops::crop_imm(image, w * frame, 0, w, h).to_image();
         ColorImage::from_rgba_unmultiplied([w as usize, h as usize], frame.as_raw())
     }
 
@@ -140,21 +202,24 @@ impl SpritePack {
         self.sprites.iter().map(|sprite| sprite.name.as_str())
     }
 
-    pub fn overlay_sprites(&self, defaults: &[Value]) -> String {
+    pub fn has_skill(&self, index: usize) -> bool {
+        self.sprites[index].skill.is_some()
+    }
+
+    pub fn overlay_sprites(&self, specs: &[Value]) -> Value {
         json!(
             self.sprites
                 .iter()
                 .enumerate()
                 .map(|(index, sprite)| json!({
                     "name": sprite.name,
-                    "skill": defaults[index]["skill"],
+                    "skill": specs[index]["skill"],
+                    "skillPng": sprite.skill.as_ref().map(|(png, _)| format!("data:image/png;base64,{}", STANDARD.encode(png))),
                     "png": format!("data:image/png;base64,{}", STANDARD.encode(&sprite.png)),
                     "frames": sprite.frames,
                 }))
                 .collect::<Vec<_>>()
         )
-        .to_string()
-        .replace('<', r"\u003c")
     }
 }
 

@@ -27,26 +27,30 @@ const capacity = Math.floor(bounded(config.limit, 1, 50, 20));
 const speed = bounded(config.speed, 0, 180, 62);
 const floor = bounded(config.floor, 0, 160, 16);
 const ttl = bounded(config.ttl, 0, 3600, 300) * 1000;
+const enabledSlots = sprites.map((_, i) => i).filter(i => !Array.isArray(config.enabled) || config.enabled.includes(i));
+const eligible = enabledSlots.length ? enabledSlots : sprites.map((_, i) => i);
+
+function loadStrip(src, count, displayed = count) {
+  const canvases = Array.from({length: displayed}, () => document.createElement('canvas'));
+  for (const canvas of canvases) canvas.width = canvas.height = 0;
+  const image = new Image();
+  image.onload = () => {
+    const w = image.naturalWidth / count;
+    const h = image.naturalHeight;
+    for (const [i, canvas] of canvases.entries()) {
+      canvas.width = w;
+      canvas.height = h;
+      canvas.getContext('2d').drawImage(image, (i % count) * w, 0, w, h, 0, 0, w, h);
+    }
+    wake();
+  };
+  image.src = src;
+  return canvases;
+}
+
+const skillFrames = sprites.map(spec => spec.skill?.kind === 'sprite' && spec.skillPng ? loadStrip(spec.skillPng, 4) : []);
 const frames = sprites.map((spec) => {
-  if (spec.png) {
-    const canvases = [document.createElement('canvas'), document.createElement('canvas')];
-    for (const canvas of canvases) canvas.width = canvas.height = 0;
-    const image = new Image();
-    image.onload = () => {
-      const count = spec.frames === 2 ? 2 : 1;
-      const w = image.naturalWidth / count;
-      const h = image.naturalHeight;
-      for (let i = 0; i < canvases.length; i++) {
-        const canvas = canvases[i];
-        canvas.width = w;
-        canvas.height = h;
-        canvas.getContext('2d').drawImage(image, (i % count) * w, 0, w, h, 0, 0, w, h);
-      }
-      wake();
-    };
-    image.src = spec.png;
-    return canvases;
-  }
+  if (spec.png) return loadStrip(spec.png, spec.frames === 2 ? 2 : 1, 2);
   const {palette, body, feet, footY} = spec;
   return feet.map(legs => {
     const sprite = document.createElement('canvas');
@@ -97,7 +101,7 @@ function showViewer(id, name, jump, now = performance.now(), {choice, special} =
     }
     const seed = hash(key);
     viewer = {
-      style: choices.get(key) ?? (config.style < 0 ? seed % frames.length : (frames[config.style] ? config.style : 0)),
+      style: choices.get(key) ?? (eligible.includes(config.style) ? config.style : eligible[seed % eligible.length]),
       x: (seed % 1000) / 1000,
       direction: seed % 2 ? 1 : -1,
       pace: 0.75 + ((seed >>> 4) % 70) / 100,
@@ -139,7 +143,7 @@ function receiveViewer(packet) {
   if (config.choose !== false && command === '!персонаж' && pick) {
     const index = /^[1-5]$/.test(pick) ? Number(pick) - 1
       : sprites.findIndex(sprite => sprite.name?.toLowerCase() === pick);
-    if (index >= 0 && index < sprites.length) choice = index;
+    if (eligible.includes(index)) choice = index;
   }
   showViewer(key, name, config.jumps && command === '!прыжок', performance.now(), {
     choice, special: config.specials !== false && command === '!умение',
@@ -247,7 +251,8 @@ function draw(time) {
       (ttl && ttl - age <= 450))) needsFrame = true;
     if (ttl) nextWake = Math.min(nextWake, ttl - age - (reducedMotion.matches ? 0 : 450));
     const bob = walking ? Math.abs(Math.sin(step * Math.PI / 2)) * scale * .55 : 0;
-    const art = frames[viewer.style][Math.floor(step) % 2];
+    const actionFrame = special && skillFrames[viewer.style][Math.floor(progress * 4)];
+    const art = actionFrame?.width ? actionFrame : frames[viewer.style][Math.floor(step) % 2];
     if (!art.width || !art.height) continue;
     const artScale = Math.min(size / art.width, size * 1.5 / art.height);
     const wave = Math.sin(Math.PI * progress);

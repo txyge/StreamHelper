@@ -34,6 +34,7 @@ pub struct ViewerSettings {
     pack_name: Option<String>,
     custom_pack: Option<packs::SpritePack>,
     pack_to_delete: Option<String>,
+    pack_options: serde_json::Map<String, Value>,
 }
 
 impl ViewerSettings {
@@ -77,6 +78,10 @@ impl ViewerSettings {
             pack_name,
             custom_pack,
             pack_to_delete: None,
+            pack_options: saved["packOptions"]
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
         }
     }
 
@@ -84,8 +89,79 @@ impl ViewerSettings {
         json!({
             "style":self.style, "size":self.size, "speed":self.speed, "floor":self.floor,
             "limit":self.limit,"ttl":self.ttl,"names":self.names,"jumps":self.jumps,"specials":self.specials,"choose":self.choose,
-            "url":self.url.trim(), "pack":self.pack_name,
+            "url":self.url.trim(), "pack":self.pack_name, "packOptions":self.pack_options,
         })
+    }
+
+    fn options(&self) -> &Value {
+        self.pack_options
+            .get(self.pack_name.as_deref().unwrap_or(""))
+            .unwrap_or(&Value::Null)
+    }
+
+    fn set_option(&mut self, field: &str, value: Value) {
+        let options = self
+            .pack_options
+            .entry(self.pack_name.clone().unwrap_or_default())
+            .or_insert(Value::Null);
+        if !options.is_object() {
+            *options = json!({});
+        }
+        options[field] = value;
+    }
+
+    fn active_specs(&self, defaults: &[Value]) -> Vec<Value> {
+        defaults
+            .iter()
+            .enumerate()
+            .map(|(i, default)| {
+                let options = self.options();
+                let custom = self
+                    .custom_pack
+                    .as_ref()
+                    .is_some_and(|pack| pack.has_skill(i));
+                let original = if custom {
+                    json!({"kind":"sprite", "label":"Анимация из пака", "duration":1000})
+                } else {
+                    default["skill"].clone()
+                };
+                let skill = match options["skills"][i].as_str() {
+                    Some("sprite") if custom => original.clone(),
+                    Some(kind) => defaults
+                        .iter()
+                        .find(|spec| spec["skill"]["kind"] == kind)
+                        .map(|spec| spec["skill"].clone())
+                        .unwrap_or(original),
+                    None => original,
+                };
+                let mut spec = default.clone();
+                spec["skill"] = skill;
+                spec
+            })
+            .collect()
+    }
+
+    fn enabled_slots(&self) -> Vec<usize> {
+        let slots: Vec<_> = (0..5)
+            .filter(|&i| self.options()["enabled"][i] != false)
+            .collect();
+        if slots.is_empty() {
+            (0..5).collect()
+        } else {
+            slots
+        }
+    }
+
+    fn default_slot(&self, slots: &[usize]) -> Option<usize> {
+        let legacy = if self.pack_name.is_none() {
+            self.style
+        } else {
+            -1
+        };
+        let slot = self.options()["default"].as_i64().unwrap_or(legacy);
+        usize::try_from(slot)
+            .ok()
+            .filter(|slot| slots.contains(slot))
     }
 
     pub fn import_pack(&mut self, dir: &std::path::Path, path: &std::path::Path) -> Result<String> {
@@ -124,11 +200,12 @@ impl ViewerSettings {
             Err(error) => return Err(error).context("Не удалось удалить пак персонажей"),
         }
         self.packs.retain(|pack| pack != name);
+        self.pack_options.remove(name);
         if self.pack_name.as_deref() == Some(name) {
             self.use_starter_pack();
-            services::save(&dir.join("viewers.json"), &self.config())
-                .context("Пак удалён, но не удалось сохранить выбор стартового пака")?;
         }
+        services::save(&dir.join("viewers.json"), &self.config())
+            .context("Пак удалён, но не удалось сохранить настройки персонажей")?;
         Ok(())
     }
 
@@ -165,7 +242,8 @@ impl ViewerSettings {
         }
     }
 
-    fn preview(&mut self, ui: &mut Ui, specs: &[Value]) {
+    fn preview(&mut self, ui: &mut Ui, specs: &[Value], defaults: &[Value]) -> bool {
+        let mut changed = false;
         let t = ui.input(|i| i.time);
         if let Some(previous) = self.preview_time.replace(t).filter(|_| self.demo) {
             self.distance += (t - previous).clamp(0., 0.05) as f32 * self.speed as f32;
@@ -232,10 +310,11 @@ impl ViewerSettings {
         if moving || jumping || special.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(32));
         }
-        let custom = self.custom_pack.is_some();
-        let textures = match &mut self.custom_pack {
+        let slots = self.enabled_slots();
+        let fallback = self.default_slot(&slots);
+        let (textures, skill_textures) = match &mut self.custom_pack {
             Some(pack) => pack.textures(ui.ctx()),
-            None => &self.textures,
+            None => (self.textures.as_slice(), &[][..]),
         };
         let mut labels = Vec::new();
         for (i, name) in DEMO_NAMES
@@ -244,11 +323,7 @@ impl ViewerSettings {
             .enumerate()
         {
             let skill = special.filter(|_| i == 0);
-            let default = if custom || self.style < 0 {
-                i % textures.len()
-            } else {
-                self.style as usize
-            };
+            let default = fallback.unwrap_or_else(|| slots[i % slots.len()]);
             let style = skill.map_or(default, |(slot, _)| slot);
             let travel = self.distance * 0.62 / width * (0.9 + (i % 3) as f32 * 0.12);
             let phase = (i as f32 * 0.37 + 0.15 + travel).rem_euclid(2.);
@@ -263,7 +338,10 @@ impl ViewerSettings {
             } else {
                 (self.distance / 8. + i as f32) as usize % 2
             };
-            let texture = &textures[style][frame];
+            let custom_frame = skill
+                .filter(|_| specs[style]["skill"]["kind"] == "sprite")
+                .and_then(|(_, progress)| skill_textures.get(style)?.get((progress * 4.) as usize));
+            let texture = custom_frame.unwrap_or(&textures[style][frame]);
             let art = texture.size_vec2();
             let scale = (size / art.x).min(size * 1.5 / art.y);
             let mut art = art * scale;
@@ -335,11 +413,55 @@ impl ViewerSettings {
                 .map(|sprite| text(&sprite["name"]).to_owned())
                 .collect(),
         };
+        let mut enabled: Vec<_> = (0..5).map(|i| slots.contains(&i)).collect();
+        let mut assignments: Vec<_> = specs
+            .iter()
+            .map(|spec| text(&spec["skill"]["kind"]).to_owned())
+            .collect();
         for (i, name) in names.iter().enumerate() {
             ui.horizontal_wrapped(|ui| {
-                ui.label(format!("{} · {name}", i + 1));
+                let can_disable = !enabled[i] || enabled.iter().filter(|&&on| on).count() > 1;
                 if ui
-                    .small_button(text(&specs[i]["skill"]["label"]))
+                    .add_enabled(
+                        can_disable,
+                        Checkbox::new(&mut enabled[i], format!("{} · {name}", i + 1)),
+                    )
+                    .changed()
+                {
+                    self.set_option("enabled", json!(enabled));
+                    changed = true;
+                }
+                let previous = assignments[i].clone();
+                ComboBox::from_id_salt(("viewer-skill", i))
+                    .selected_text(text(&specs[i]["skill"]["label"]))
+                    .show_ui(ui, |ui| {
+                        if self
+                            .custom_pack
+                            .as_ref()
+                            .is_some_and(|pack| pack.has_skill(i))
+                        {
+                            ui.selectable_value(
+                                &mut assignments[i],
+                                "sprite".into(),
+                                "Анимация из пака",
+                            );
+                        }
+                        for spec in defaults {
+                            let skill = &spec["skill"];
+                            ui.selectable_value(
+                                &mut assignments[i],
+                                text(&skill["kind"]).to_owned(),
+                                text(&skill["label"]),
+                            );
+                        }
+                    });
+                if previous != assignments[i] {
+                    self.set_option("skills", json!(assignments));
+                    self.skill_demo = None;
+                    changed = true;
+                }
+                if ui
+                    .small_button("Показать")
                     .on_hover_text("Показать умение")
                     .clicked()
                 {
@@ -354,6 +476,7 @@ impl ViewerSettings {
         if self.specials {
             ui.label("!умение — особая анимация выбранного героя");
         }
+        changed
     }
 }
 
@@ -440,17 +563,19 @@ fn preview_skill(p: &Painter, kind: &str, rect: Rect, progress: f32, direction: 
 impl Panel {
     pub fn viewer_overlay(&mut self, ui: &mut Ui) -> Result<()> {
         ui.label(bold("Персонажи зрителей", 29.));
-        let specs: Value = serde_json::from_str(SPRITES)?;
-        self.viewers.load_textures(ui.ctx(), &specs);
+        let defaults: Value = serde_json::from_str(SPRITES)?;
+        self.viewers.load_textures(ui.ctx(), &defaults);
+        let specs = self.viewers.active_specs(list(&defaults));
         let mut export = false;
         let mut save = false;
+        let mut save_pack = false;
         let mut import = false;
         let mut picked_pack = None;
         let mut use_builtins = false;
         ui.columns(2, |cols| {
             card(&cols[0]).show(&mut cols[0], |ui| {
                 ui.set_width(ui.available_width());
-                self.viewers.preview(ui, list(&specs));
+                save_pack |= self.viewers.preview(ui, &specs, list(&defaults));
             });
             card(&cols[1]).show(&mut cols[1], |ui| {
                 ui.set_width(ui.available_width());
@@ -493,14 +618,23 @@ impl Panel {
                     });
                 ui.separator();
                 ui.label(bold("Настройки сцены", 17.));
-                if v.pack_name.is_none() {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("Кто появляется по умолчанию");
-                        ui.selectable_value(&mut v.style, -1, "Вперемешку");
-                        for (i, sprite) in list(&specs).iter().enumerate() {
-                            ui.selectable_value(&mut v.style, i as i64, text(&sprite["name"]));
-                        }
-                    });
+                let slots = v.enabled_slots();
+                let mut selected = v.default_slot(&slots);
+                let before = selected;
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Кто появляется по умолчанию");
+                    ui.selectable_value(&mut selected, None, "Вперемешку");
+                    let names = match &v.custom_pack {
+                        Some(pack) => pack.names().collect::<Vec<_>>(),
+                        None => specs.iter().map(|spec| text(&spec["name"])).collect(),
+                    };
+                    for &slot in &slots {
+                        ui.selectable_value(&mut selected, Some(slot), names[slot]);
+                    }
+                });
+                if before != selected {
+                    v.set_option("default", json!(selected.map_or(-1, |i| i as i64)));
+                    save_pack = true;
                 }
                 ui.spacing_mut().slider_width = (ui.available_width() - 151.).clamp(50., 150.);
                 ui.add(Slider::new(&mut v.size, 32..=120).text("Размер, px"));
@@ -526,7 +660,7 @@ impl Panel {
                 });
                 ui.separator();
                 ui.horizontal_wrapped(|ui| {
-                    save = ui.button("Сохранить").clicked();
+                    save |= ui.button("Сохранить").clicked();
                     export = action(ui, "Оверлей для OBS");
                 });
             });
@@ -541,6 +675,9 @@ impl Panel {
         }
         if let Some(name) = picked_pack {
             self.viewers.set_pack(&self.dir, name)?;
+        }
+        if save_pack && !save && !export {
+            services::save(&self.dir.join("viewers.json"), &self.viewers.config())?;
         }
         if let Some(name) = &self.viewers.pack_to_delete {
             let display = name.strip_prefix("Пак ").unwrap_or(name);
@@ -577,16 +714,18 @@ impl Panel {
             if export {
                 let mut cfg = cfg;
                 cfg["password"] = json!(self.password);
-                let custom;
-                let sprites = if let Some(pack) = &self.viewers.custom_pack {
-                    cfg["style"] = json!(-1);
-                    custom = pack.overlay_sprites(list(&specs));
-                    custom.as_str()
-                } else {
-                    SPRITES
-                };
+                let slots = self.viewers.enabled_slots();
+                cfg["enabled"] = json!(slots);
+                cfg["style"] = json!(self.viewers.default_slot(&slots).map_or(-1, |i| i as i64));
+                let specs = self.viewers.active_specs(list(&defaults));
+                let sprites = match &self.viewers.custom_pack {
+                    Some(pack) => pack.overlay_sprites(&specs),
+                    None => json!(specs),
+                }
+                .to_string()
+                .replace('<', r"\u003c");
                 let overlay = include_str!("../assets/viewers.html")
-                    .replacen("__SPRITES__", sprites, 1)
+                    .replacen("__SPRITES__", &sprites, 1)
                     .replacen("__SETTINGS__", &cfg.to_string().replace('<', r"\u003c"), 1)
                     .replacen(
                         "__STREAMERBOT__",
@@ -620,14 +759,44 @@ mod tests {
                 )?;
                 zip.write_all(include_bytes!("../assets/icon.png"))?;
             }
+            zip.start_file(
+                "sprite-0-skill.png",
+                zip::write::SimpleFileOptions::default(),
+            )?;
+            zip.write_all(include_bytes!("../assets/icon.png"))?;
             zip.finish()?;
 
             let url = "ws://localhost:8080/";
             let mut viewers = ViewerSettings::load(&dir, url);
             viewers.import_pack(&dir, &source)?;
             let inactive = viewers.pack_name.clone().unwrap();
+            viewers.set_option("enabled", json!([true, false, false, false, false]));
+            viewers.set_option("skills", json!(["ripple"]));
+            let defaults: Value = serde_json::from_str(SPRITES)?;
             viewers.import_pack(&dir, &source)?;
             let active = viewers.pack_name.clone().unwrap();
+
+            assert_eq!(viewers.enabled_slots(), [0, 1, 2, 3, 4]);
+            let specs = viewers.active_specs(list(&defaults));
+            assert_eq!(specs[0]["skill"]["kind"], "sprite");
+            let sprites = viewers
+                .custom_pack
+                .as_ref()
+                .unwrap()
+                .overlay_sprites(&specs);
+            assert!(
+                sprites[0]["skillPng"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("data:image/png;base64,")
+            );
+            viewers.set_pack(&dir, inactive.clone())?;
+            assert_eq!(viewers.enabled_slots(), [0]);
+            assert_eq!(
+                viewers.active_specs(list(&defaults))[0]["skill"]["kind"],
+                "ripple"
+            );
+            viewers.set_pack(&dir, active.clone())?;
 
             viewers.delete_pack(&dir, &inactive)?;
             assert!(!dir.join("viewer-packs").join(inactive).exists());
