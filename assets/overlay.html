@@ -33,21 +33,29 @@
   }
   .chat-stream[data-style=crystal] .chat-message {
     position: relative; isolation: isolate;
-    --crystal-flow: 90deg;
-    padding: .48em .78em .54em 2.26em; border: 0;
+    padding: .48em .94em .54em 2.45em; border: 0;
     background: transparent; line-height: 1.28; transform-origin: left top;
   }
   .chat-stream[data-style=crystal][data-align=right] .chat-message { transform-origin: right top; }
-  .chat-stream[data-style=crystal]:is([data-align=right], [data-width-mode=fixed]) .chat-message {
-    --crystal-flow: 270deg;
-    padding-left: .78em; padding-right: 2.26em;
+  .chat-stream[data-style=crystal] .chat-message::before,
+  .chat-stream[data-style=crystal] .chat-message::after {
+    content: ""; position: absolute; z-index: -1; pointer-events: none;
+    inset: 0 0 0 .76em;
+    mask-image: linear-gradient(to right, #000, transparent);
+    --bevel: clamp(0px, var(--chat-radius), .72em);
+    clip-path: polygon(var(--bevel) 0, calc(100% - var(--bevel)) 0, 100% var(--bevel),
+      100% calc(100% - var(--bevel)), calc(100% - var(--bevel)) 100%, var(--bevel) 100%,
+      0 calc(100% - var(--bevel)), 0 var(--bevel));
   }
   .chat-stream[data-style=crystal] .chat-message::before {
-    content: ""; position: absolute; z-index: -1; pointer-events: none; inset: 0;
-    border-radius: var(--chat-radius);
-    background: linear-gradient(var(--crystal-flow),
-      color-mix(in srgb, var(--chat-background), var(--chat-glow) 26%),
-      var(--chat-background) 30%, transparent 100%);
+    background:
+      linear-gradient(132deg, color-mix(in srgb, var(--chat-glow) 45%, transparent), transparent 34%),
+      linear-gradient(105deg, var(--chat-background), color-mix(in srgb, var(--chat-background) 70%, transparent));
+  }
+  .chat-stream[data-style=crystal] .chat-message::after {
+    background:
+      linear-gradient(90deg, var(--chat-accent), #fff2ffbb 28%, var(--chat-glow) 65%, var(--chat-accent)) top / 100% 1px no-repeat,
+      linear-gradient(90deg, var(--chat-glow), transparent 55%, var(--chat-glow)) bottom / 100% 1px no-repeat;
   }
   .chat-stream[data-style=crystal] .chat-author {
     position: relative; display: block; font-size: .82em; letter-spacing: .025em;
@@ -62,22 +70,11 @@
   .chat-stream[data-style=crystal] .chat-body {
     display: block; margin-top: .11em; font-weight: 450; text-shadow: 0 1px 3px #090312, 0 0 .48em #150b21ba;
   }
-  .chat-crystals {
-    position: absolute; inset: 50% auto auto .34em;
-    width: 1.62em; height: 1.85em;
-    transform: translateY(-50%);
-    pointer-events: none;
-    filter: drop-shadow(0 0 .28em var(--chat-glow));
-    opacity: .8;
+  .chat-crystal {
+    position: absolute; top: -.25em; right: calc(100% + .26em);
+    width: 2.34em; height: 2.64em; pointer-events: none;
+    filter: drop-shadow(0 1px .13em #09061a) drop-shadow(0 0 .44em var(--chat-glow));
   }
-  .chat-stream[data-style=crystal]:is([data-align=right], [data-width-mode=fixed]) .chat-crystals {
-    left: auto; right: .34em;
-    transform: translateY(-50%) scaleX(-1);
-  }
-  .chat-crystal { position: absolute; width: .9em; height: 1.14em; }
-  .chat-crystal:nth-child(1) { left: .17em; top: .18em; transform: rotate(-15deg); }
-  .chat-crystal:nth-child(2) { left: .75em; top: .65em; transform: rotate(17deg) scale(.66); opacity: .7; }
-  .chat-crystal:nth-child(3) { left: -.07em; top: .87em; transform: rotate(-26deg) scale(.47); opacity: .62; }
   .chat-crystal::before,
   .chat-crystal::after,
   .chat-crystal-face {
@@ -100,10 +97,18 @@
       50% 4%, 72% 34%, 63% 66%, 64% 52%, 70% 34%, 50% 4%);
     background: #f9ecffba;
   }
+  .chat-spark {
+    position: absolute; z-index: 1; top: .22em; left: .2em;
+    width: .56em; aspect-ratio: 1; background: #f7eaff;
+    clip-path: polygon(50% 0, 64% 36%, 100% 50%, 64% 64%, 50% 100%, 36% 64%, 0 50%, 36% 36%);
+    filter: drop-shadow(0 0 .32em var(--chat-accent));
+    animation: crystal-shimmer 3.5s ease-in-out infinite alternate;
+  }
   .chat-name { color: var(--chat-name, var(--chat-accent)); font-weight: 750; }
   .chat-badge, .chat-emote { display: inline-block; vertical-align: -.2em; width: auto; height: 1.1em; margin-right: .25em; object-fit: contain; }
   .chat-emote { height: 1.45em; margin-right: 0; vertical-align: -.35em; }
   .chat-time { opacity: .76; font-size: .73em; margin-right: .55em; }
+  @keyframes crystal-shimmer { from { opacity: .58; } to { opacity: 1; } }
   .chat-stream[data-style=bubble] .chat-message {
     border: 0; border-bottom-left-radius: 3px; box-shadow: 0 3px 8px #0002;
   }
@@ -130,7 +135,8 @@
   .chat-stream .chat-message .chat-author { font-size: var(--chat-nickSize); }
   .chat-stream[data-stack=true] .chat-body { display: block; }
   .chat-stream[data-stack=false] .chat-message :is(.chat-author,.chat-body) { display: inline; }
-  @media(prefers-reduced-motion: reduce) { .chat-message { animation: none !important; } }
+  .chat-stream[data-motion=none] .chat-spark { animation: none; }
+  @media(prefers-reduced-motion: reduce) { .chat-message, .chat-spark { animation: none !important; } }
 </style></head><body><div class="chat-stream" id="chat"></div><script>
 function createChat(root, settings) {
   const rows = [];
@@ -319,18 +325,17 @@ function createChat(root, settings) {
       element.append(author, config.stacked ? '' : '  ', body);
       return;
     }
-    const crystals = document.createElement('span');
-    crystals.className = 'chat-crystals';
-    crystals.setAttribute('aria-hidden', 'true');
-    for (let i = 0; i < 3; i++) {
-      const crystal = document.createElement('span');
-      crystal.className = 'chat-crystal';
-      const face = document.createElement('span');
-      face.className = 'chat-crystal-face';
-      crystal.append(face);
-      crystals.append(crystal);
-    }
-    element.append(crystals, author, config.stacked ? '' : '  ', body);
+    const crystal = document.createElement('span');
+    crystal.className = 'chat-crystal';
+    crystal.setAttribute('aria-hidden', 'true');
+    const spark = document.createElement('span');
+    spark.className = 'chat-spark';
+    spark.style.animationDelay = `${-(row.received % 3500)}ms`;
+    const face = document.createElement('span');
+    face.className = 'chat-crystal-face';
+    crystal.append(face, spark);
+    author.prepend(crystal);
+    element.append(author, config.stacked ? '' : '  ', body);
   }
 
   const motionEnabled = () => !reducedMotion.matches && typeof root.animate === 'function';
