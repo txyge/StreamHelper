@@ -33,6 +33,7 @@ pub struct ViewerSettings {
     packs: Vec<String>,
     pack_name: Option<String>,
     custom_pack: Option<packs::SpritePack>,
+    pack_to_delete: Option<String>,
 }
 
 impl ViewerSettings {
@@ -75,6 +76,7 @@ impl ViewerSettings {
             packs,
             pack_name,
             custom_pack,
+            pack_to_delete: None,
         }
     }
 
@@ -104,6 +106,30 @@ impl ViewerSettings {
         self.pack_name = Some(name);
         self.skill_demo = None;
         services::save(&dir.join("viewers.json"), &self.config())
+    }
+
+    fn use_starter_pack(&mut self) {
+        self.pack_name = None;
+        self.custom_pack = None;
+        self.skill_demo = None;
+    }
+
+    fn delete_pack(&mut self, dir: &std::path::Path, name: &str) -> Result<()> {
+        use anyhow::Context as _;
+
+        anyhow::ensure!(self.packs.iter().any(|pack| pack == name), "Пак не найден");
+        match fs::remove_file(dir.join("viewer-packs").join(name)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error).context("Не удалось удалить пак персонажей"),
+        }
+        self.packs.retain(|pack| pack != name);
+        if self.pack_name.as_deref() == Some(name) {
+            self.use_starter_pack();
+            services::save(&dir.join("viewers.json"), &self.config())
+                .context("Пак удалён, но не удалось сохранить выбор стартового пака")?;
+        }
+        Ok(())
     }
 
     fn load_textures(&mut self, ctx: &Context, specs: &Value) {
@@ -444,15 +470,25 @@ impl Panel {
                         for name in &v.packs {
                             let display = name.strip_prefix("Пак ").unwrap_or(name);
                             let display = display.strip_suffix(".zip").unwrap_or(display);
-                            if ui
-                                .selectable_label(
-                                    v.pack_name.as_ref() == Some(name),
-                                    format!("{display} · 5 персонажей"),
-                                )
-                                .clicked()
-                            {
-                                picked_pack = Some(name.clone());
-                            }
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui.small_button("Удалить").clicked() {
+                                    v.pack_to_delete = Some(name.clone());
+                                }
+                                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                    let label = format!("{display} · 5 персонажей");
+                                    if ui
+                                        .add(
+                                            Button::new(&label)
+                                                .selected(v.pack_name.as_ref() == Some(name))
+                                                .truncate(),
+                                        )
+                                        .on_hover_text(&label)
+                                        .clicked()
+                                    {
+                                        picked_pack = Some(name.clone());
+                                    }
+                                });
+                            });
                         }
                     });
                 ui.separator();
@@ -500,13 +536,34 @@ impl Panel {
             self.asset_picker(imports::AssetAction::LoadPack);
         }
         if use_builtins {
-            self.viewers.pack_name = None;
-            self.viewers.custom_pack = None;
-            self.viewers.skill_demo = None;
+            self.viewers.use_starter_pack();
             save = true;
         }
         if let Some(name) = picked_pack {
             self.viewers.set_pack(&self.dir, name)?;
+        }
+        if let Some(name) = &self.viewers.pack_to_delete {
+            let display = name.strip_prefix("Пак ").unwrap_or(name);
+            let display = display.strip_suffix(".zip").unwrap_or(display);
+            let dialog = Modal::new(Id::new("delete-viewer-pack")).show(ui.ctx(), |ui| {
+                ui.heading("Удалить пак персонажей?");
+                ui.label(display);
+                ui.horizontal(|ui| {
+                    let cancel = ui.button("Отмена").clicked();
+                    let delete = ui.button("Удалить").clicked();
+                    (cancel, delete)
+                })
+                .inner
+            });
+            let (cancel, delete) = dialog.inner;
+            if delete {
+                let name = name.clone();
+                self.viewers.pack_to_delete = None;
+                self.viewers.delete_pack(&self.dir, &name)?;
+                self.error = "Пак персонажей удалён".into();
+            } else if cancel || dialog.should_close() {
+                self.viewers.pack_to_delete = None;
+            }
         }
         if save || export {
             let cfg = self.viewers.config();
@@ -540,5 +597,53 @@ impl Panel {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn deleting_packs_keeps_another_selection_and_resets_the_deleted_selection() -> Result<()> {
+        let dir =
+            env::temp_dir().join(format!("streamhelper-viewers-{:x}", rand::random::<u128>()));
+        fs::create_dir(&dir)?;
+        let result = (|| {
+            let source = dir.join("test.zip");
+            let mut zip = zip::ZipWriter::new(fs::File::create(&source)?);
+            for index in 0..5 {
+                zip.start_file(
+                    format!("sprite-{index}.png"),
+                    zip::write::SimpleFileOptions::default(),
+                )?;
+                zip.write_all(include_bytes!("../assets/icon.png"))?;
+            }
+            zip.finish()?;
+
+            let url = "ws://localhost:8080/";
+            let mut viewers = ViewerSettings::load(&dir, url);
+            viewers.import_pack(&dir, &source)?;
+            let inactive = viewers.pack_name.clone().unwrap();
+            viewers.import_pack(&dir, &source)?;
+            let active = viewers.pack_name.clone().unwrap();
+
+            viewers.delete_pack(&dir, &inactive)?;
+            assert!(!dir.join("viewer-packs").join(inactive).exists());
+            assert_eq!(viewers.pack_name.as_deref(), Some(active.as_str()));
+            assert!(viewers.custom_pack.is_some());
+
+            viewers.delete_pack(&dir, &active)?;
+            assert!(!dir.join("viewer-packs").join(active).exists());
+            assert!(viewers.pack_name.is_none() && viewers.custom_pack.is_none());
+            assert!(viewers.packs.is_empty());
+            let saved: Value = serde_json::from_slice(&fs::read(dir.join("viewers.json"))?)?;
+            assert!(saved["pack"].is_null());
+            assert!(source.is_file());
+            Ok(())
+        })();
+        fs::remove_dir_all(&dir)?;
+        result
     }
 }
