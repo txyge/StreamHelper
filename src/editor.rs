@@ -659,8 +659,9 @@ fn paint_message(
             );
         }
         "crystal" => {
-            crystal_plate(&p, rect, cfg, accent, motion.scale);
-            offset.x = 45.;
+            let gems_right = right || cfg["widthMode"] == "fixed";
+            crystal_plate(&p, rect, cfg, accent, motion.scale, gems_right);
+            offset.x = if gems_right { 12. } else { 35. };
         }
         _ => {}
     }
@@ -677,7 +678,7 @@ fn paint_message(
 }
 
 fn message_padding(style: &str) -> f32 {
-    if style == "crystal" { 60. } else { 30. }
+    if style == "crystal" { 48. } else { 30. }
 }
 
 fn crystal_gem(p: &Painter, center: Pos2, size: Vec2, accent: Color32) {
@@ -750,70 +751,51 @@ fn crystal_gem(p: &Painter, center: Pos2, size: Vec2, accent: Color32) {
     );
 }
 
-fn crystal_plate(p: &Painter, rect: Rect, cfg: &Value, accent: Color32, scale: f32) {
-    let plate = Rect::from_min_max(rect.min + vec2(17. * scale, 0.), rect.max);
-    let cut = (cfg["radius"].as_f64().unwrap_or(10.) as f32 * scale).min(plate.height() * 0.28);
-    let a = plate.left_top() + vec2(cut, 0.);
-    let b = plate.right_top() - vec2(cut, 0.);
-    let c = plate.right_top() + vec2(0., cut);
-    let d = plate.right_bottom() - vec2(0., cut);
-    let e = plate.right_bottom() - vec2(cut, 0.);
-    let f = plate.left_bottom() + vec2(cut, 0.);
-    let g = plate.left_bottom() - vec2(0., cut);
-    let h = plate.left_top() + vec2(0., cut);
+fn crystal_plate(p: &Painter, rect: Rect, cfg: &Value, accent: Color32, scale: f32, right: bool) {
+    let edge = |from_start: f32| {
+        if right {
+            rect.right() - from_start
+        } else {
+            rect.left() + from_start
+        }
+    };
     let opacity = cfg["opacity"].as_f64().unwrap_or(20.) as f32 / 100.;
-    let base = color(&cfg["background"]);
+    let base = color(&cfg["background"]).gamma_multiply(opacity);
+    let near = base.lerp_to_gamma(accent.gamma_multiply(0.27), 0.26);
+    let cut = (cfg["radius"].as_f64().unwrap_or(10.) as f32 * scale)
+        .clamp(0., (rect.width() * 0.25).min(rect.height() * 0.30));
     let mut mesh = Mesh::default();
-    for (pos, weight) in [
-        (a, 1.),
-        (b, 0.66),
-        (c, 0.66),
-        (d, 0.69),
-        (e, 0.69),
-        (f, 1.),
-        (g, 1.),
-        (h, 1.),
+    for (x, inset, shade) in [
+        (0., cut, near),
+        (cut, 0., near),
+        (rect.width() * 0.30, 0., base),
+        (rect.width(), 0., Color32::TRANSPARENT),
     ] {
-        mesh.colored_vertex(pos, base.gamma_multiply(opacity * weight));
+        mesh.colored_vertex(pos2(edge(x), rect.top() + inset), shade);
+        mesh.colored_vertex(pos2(edge(x), rect.bottom() - inset), shade);
     }
-    for i in 1..7 {
-        mesh.add_triangle(0, i, i + 1);
+    for i in [0, 2, 4] {
+        mesh.add_triangle(i, i + 1, i + 2);
+        mesh.add_triangle(i + 1, i + 3, i + 2);
     }
     p.add(Shape::mesh(mesh));
-    let ridge = plate.right_center() - vec2((39. * scale).min(plate.width() * 0.4), 3. * scale);
-    p.add(Shape::convex_polygon(
-        vec![b, c, d, e, ridge],
-        accent.gamma_multiply(0.18),
-        Stroke::NONE,
-    ));
-    p.add(Shape::convex_polygon(
-        vec![b, ridge, e],
-        accent
-            .lerp_to_gamma(Color32::WHITE, 0.58)
-            .gamma_multiply(0.1),
-        Stroke::NONE,
-    ));
-    p.line_segment([b, ridge], Stroke::new(0.75, accent.gamma_multiply(0.36)));
-    p.line_segment([ridge, e], Stroke::new(0.75, accent.gamma_multiply(0.26)));
-    p.add(Shape::closed_line(
-        vec![a, b, c, d, e, f, g, h],
-        Stroke::new(0.7, accent.gamma_multiply(0.42)),
-    ));
-    p.line_segment(
-        [a, a + (b - a) * 0.43],
-        Stroke::new(
-            1.1,
-            accent
-                .lerp_to_gamma(Color32::WHITE, 0.6)
-                .gamma_multiply(0.66),
-        ),
-    );
-    crystal_gem(
-        p,
-        rect.left_top() + vec2(20., 20.) * scale,
-        vec2(30., 38.) * scale,
-        accent,
-    );
+
+    let mut gems = p.clone();
+    gems.multiply_opacity(0.76);
+    for (x, y, w, h, opacity) in [
+        (17., -3., 13., 19., 1.),
+        (25., 4., 9., 13., 0.72),
+        (10., 6., 6., 10., 0.62),
+    ] {
+        let mut shard = gems.clone();
+        shard.multiply_opacity(opacity);
+        crystal_gem(
+            &shard,
+            pos2(edge(x * scale), rect.center().y + y * scale),
+            vec2(w, h) * scale,
+            accent,
+        );
+    }
 }
 
 struct Arrival {
